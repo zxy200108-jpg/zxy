@@ -1,0 +1,25 @@
+/* Stable character nodes: only the current syllable gets a quiet warm accent. */
+#stage .word-subtitle-active{--sub-read:#f5f2eb;--sub-pending:#b7c2cf;--sub-focus:#f1cf95;font-kerning:normal;text-rendering:optimizeLegibility}
+#stage .subtitle-char{display:inline;color:var(--sub-pending);transition:color 140ms ease;white-space:pre-wrap;text-shadow:none}
+#stage .subtitle-char[data-phase=read]{color:var(--sub-read)}
+#stage .subtitle-char[data-phase=current]{color:var(--sub-focus)}
+#stage .scene-subtitle{border-color:#c2d4e329;border-radius:15px;background:linear-gradient(135deg,#17283eef,#122236f2);box-shadow:0 8px 24px #07122429,inset 0 1px #eaf2ff0a;grid-template-columns:40px minmax(0,1fr);gap:13px;padding:12px 16px 13px}
+#stage .scene-subtitle>span{font-size:10px;color:#b8cbbd;letter-spacing:.6px;padding-top:1px;font-weight:500}
+#stage .scene-subtitle p{font-family:'Microsoft YaHei UI','PingFang SC',sans-serif;font-size:17px;font-weight:500;letter-spacing:.5px;line-height:27px;color:#edece6;text-shadow:none}
+#stage[data-broadcast=lounge] .scene-subtitle{background:linear-gradient(135deg,#1c3039ed,#162a35f2);border-color:#c6dacf33}
+#stage[data-program=true] .program-dialogue{background:linear-gradient(135deg,#fff9efef,#f5ead9f5);border-color:#e4d4bb;border-radius:16px;box-shadow:0 8px 22px #765d3615,inset 0 1px #fff9;height:auto;min-height:90px;max-height:139px;padding:14px 20px 17px}
+#stage[data-program=true] .program-dialogue>b{font-size:11px;font-weight:500;letter-spacing:.7px;color:#947746}
+#stage[data-program=true] .program-dialogue p{font-size:17px;line-height:1.8;font-weight:500;letter-spacing:.35px;color:#463e35;margin-top:9px}
+#stage[data-program=true] .word-subtitle-active,#stage[data-theme=snack] .word-subtitle-active{--sub-read:#433c34;--sub-pending:#837967;--sub-focus:#a26c26}
+#stage[data-theme=snack] .snack-speech{border:1px solid #e6d4ad;border-radius:19px;background:#fffcf3f5;box-shadow:0 8px 24px #745d2f17,inset 0 1px #ffff;padding:13px 18px 15px}
+#stage[data-theme=snack] .snack-speech:after{border:0}
+#stage[data-theme=snack] .snack-speech small{color:#a48c66;letter-spacing:.6px;font-size:10px;font-weight:500}
+#stage[data-theme=snack] .snack-speech p{font-size:17px;line-height:1.7;font-weight:500;letter-spacing:.3px}
+#stage[data-theme=snack] .snack-speech p:after{content:none}
+#stage[data-theme=snack] .snack-speech i{width:15px;height:15px;bottom:-8px;border-width:1px;background:#fffcf3}
+#stage[data-orientation=landscape] .scene-subtitle{padding:9px 14px;gap:11px;border-radius:12px}
+#stage[data-orientation=landscape] .scene-subtitle p{font-size:15px;line-height:23px;letter-spacing:.35px}
+#stage[data-orientation=landscape][data-program=true] .program-dialogue{padding:10px 16px;border-radius:12px}
+#stage[data-orientation=landscape][data-program=true] .program-dialogue p{font-size:14px;line-height:1.65;margin-top:3px}
+#stage[data-orientation=landscape][data-theme=snack] .snack-speech p{font-size:14px;line-height:1.7}
+@media(prefers-reduced-motion:reduce){#stage .subtitle-char{transition:none}}

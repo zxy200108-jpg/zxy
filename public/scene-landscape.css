@@ -1,0 +1,56 @@
+/* Landscape is a separate 960×540 composition; art retains its own proportions. */
+#stage{width:var(--scene-width,540px);height:var(--scene-height,960px)}
+.scene-world{position:absolute;left:0;top:0;width:540px;height:960px;pointer-events:none}
+.scene-world>.snack-jar,.scene-world>.snack-rice{display:none}
+#stage[data-theme=snack] .scene-world>.snack-jar,#stage[data-theme=snack] .scene-world>.snack-rice{display:block}
+#stage[data-theme=snack] .scene-world>.office-backdrop,#stage[data-theme=snack] .scene-world>.monitor,#stage[data-theme=snack] .scene-world>.chair,#stage[data-theme=snack] .scene-world>.hands,#stage[data-theme=snack] .scene-world>.desk,#stage[data-theme=snack] .scene-world>.countdown,#stage[data-theme=snack] .scene-world>.mood-float{display:none!important}
+#stage[data-theme=snack] #snack-overlay{z-index:auto}
+#stage[data-theme=snack] .scene-world{z-index:3}
+#stage[data-orientation=landscape] .scene-world{left:400px;top:-190px;transform:scale(.79);transform-origin:0 0;z-index:3}
+#stage[data-orientation=landscape] .scene-header{top:18px;left:30px;right:30px;z-index:22}
+#stage[data-orientation=landscape] .scene-title{top:62px;left:32px;right:auto;width:320px;z-index:10}
+#stage[data-orientation=landscape] .scene-title h1{font-size:32px}
+#stage[data-orientation=landscape] .status-line{top:149px;left:32px;right:auto;width:310px;z-index:10}
+#stage[data-orientation=landscape] .wage-card{top:186px;left:32px;right:auto;width:310px;z-index:10}
+#stage[data-orientation=landscape] .scene-ticker{top:337px;left:32px;right:auto;width:310px;z-index:10}
+#stage[data-orientation=landscape] .rule-slide b{font-size:11px;letter-spacing:0}
+#stage[data-orientation=landscape] .rule-slide small{font-size:8px}
+#stage[data-orientation=landscape] .scene-rules{top:414px;left:32px;right:auto;width:310px;gap:12px;z-index:10}
+#stage[data-orientation=landscape] .scene-rules p{font-size:8px}
+#stage[data-orientation=landscape] .countdown{left:847px;top:341px;width:76px;height:76px;z-index:10}
+#stage[data-orientation=landscape] .scene-bottom{left:30px;right:30px;bottom:12px;z-index:22}
+#stage[data-orientation=landscape] .scene-subtitle{left:370px;right:28px;top:var(--subtitle-top,440px);min-height:56px;max-height:82px;padding:8px 12px;grid-template-columns:45px minmax(0,1fr);z-index:30}
+#stage[data-orientation=landscape] .scene-subtitle p{font-size:15px;line-height:22px;max-height:66px}
+#stage[data-orientation=landscape][data-broadcast=lounge]{background-size:cover;background-position:center 65%}
+#stage[data-orientation=landscape][data-broadcast=lounge] .room-brand{top:60px;left:30px;right:30px}
+#stage[data-orientation=landscape][data-broadcast=lounge] .room-brand>b{font-size:25px}
+#stage[data-orientation=landscape][data-broadcast=lounge] .room-stats{left:30px;top:119px;width:217px;height:116px}
+#stage[data-orientation=landscape][data-broadcast=lounge] .room-gift-wall{left:30px;top:248px;width:217px;height:143px}
+#stage[data-orientation=landscape][data-broadcast=lounge] .room-now{left:699px;top:119px;width:231px;height:116px}
+#stage[data-orientation=landscape][data-broadcast=lounge] .room-queue{left:699px;top:248px;width:231px;height:143px}
+#stage[data-orientation=landscape][data-broadcast=lounge] .room-request{left:283px;right:auto;top:105px;width:380px}
+#stage[data-orientation=landscape][data-broadcast=lounge] .room-lyric-box{left:265px;right:265px;top:151px}
+#stage[data-orientation=landscape][data-broadcast=lounge] #lounge-live2d{left:260px;top:145px;width:410px;height:365px}
+#stage[data-orientation=landscape][data-broadcast=lounge] .room-gift-guide{left:37px;top:410px;width:890px;flex-direction:row;justify-content:space-between;gap:15px}
+#stage[data-orientation=landscape][data-broadcast=lounge] .room-gift-guide>div{flex:1}
+#stage[data-orientation=landscape][data-broadcast=lounge] .room-caption{display:none}
+#stage[data-orientation=landscape][data-broadcast=lounge] .scene-subtitle{left:265px;right:265px}
+#stage[data-orientation=landscape][data-theme=snack]{background-size:cover;background-position:center 64%}
+#stage[data-orientation=landscape][data-theme=snack] .scene-world{left:290px;top:-55px;transform:scale(.69);z-index:3}
+#stage[data-orientation=landscape][data-theme=snack] .snack-top{left:25px;right:25px;top:13px}
+#stage[data-orientation=landscape][data-theme=snack] .snack-topline{left:25px;right:25px;top:58px}
+#stage[data-orientation=landscape][data-theme=snack] .snack-speech{left:30px;top:107px;width:239px}
+#stage[data-orientation=landscape][data-theme=snack] .snack-speech p{font-size:14px;line-height:1.65;min-height:50px}
+#stage[data-orientation=landscape][data-theme=snack] .snack-left-one{left:30px;top:256px;width:112px;height:99px}
+#stage[data-orientation=landscape][data-theme=snack] .snack-progress{left:152px;top:256px;width:117px;height:99px}
+#stage[data-orientation=landscape][data-theme=snack] .snack-deck{left:30px;top:374px;width:239px;height:77px}
+#stage[data-orientation=landscape][data-theme=snack] .snack-how{left:698px;right:auto;top:108px;width:232px;height:215px}
+#stage[data-orientation=landscape][data-theme=snack] .snack-how p{font-size:11px;margin:9px 0}
+#stage[data-orientation=landscape][data-theme=snack] .snack-how p span{max-width:130px}
+#stage[data-orientation=landscape][data-theme=snack] .snack-how p b{font-size:10px}
+#stage[data-orientation=landscape][data-theme=snack] .snack-ranking{right:30px;top:340px;width:232px;height:137px}
+#stage[data-orientation=landscape][data-theme=snack] .snack-persona-card,#stage[data-orientation=landscape][data-theme=snack] .snack-command,#stage[data-orientation=landscape][data-theme=snack] .snack-gift-tip,#stage[data-orientation=landscape][data-theme=snack] .snack-chat-count{display:none}
+#stage[data-orientation=landscape][data-theme=snack] .snack-table-label{left:340px;top:441px}
+#stage[data-orientation=landscape][data-theme=snack] .snack-persona-help{left:325px;right:auto;bottom:17px;width:290px;padding:5px 12px}
+#stage[data-orientation=landscape][data-theme=snack] .snack-disclosure{left:30px;bottom:18px}
+#stage[data-orientation=landscape][data-theme=snack] .snack-toast{left:315px;bottom:87px;max-width:350px}

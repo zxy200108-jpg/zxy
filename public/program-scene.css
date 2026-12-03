@@ -1,0 +1,102 @@
+#program-overlay{display:none;position:absolute;inset:0;z-index:18;color:#173d48;font-family:'Microsoft YaHei UI',sans-serif;pointer-events:none;overflow:hidden;background:#102f53 url('/media/program/user-underwater-room.webp?v=20261110-livefix4') center/cover no-repeat}
+#stage[data-program=true] #program-overlay{display:block}
+#stage[data-program=true] .scene-world,#stage[data-program=true] #lounge-overlay,#stage[data-program=true] #snack-overlay,#stage[data-program=true] #snack-head-pin,#stage[data-program=true] #lounge-live2d,#stage[data-program=true]>.scene-header,#stage[data-program=true]>.scene-title,#stage[data-program=true]>.wage-card,#stage[data-program=true]>.status-line,#stage[data-program=true]>.scene-ticker,#stage[data-program=true]>.scene-subtitle,#stage[data-program=true]>.scene-rules,#stage[data-program=true]>.scene-bottom,#stage[data-program=true]>.countdown,#stage[data-program=true]>.ocean-glow,#stage[data-program=true]>.sea-orbit,#stage[data-program=true]>.bubbles{visibility:hidden!important}
+#program-overlay [hidden]{display:none!important}.program-brand{position:absolute;inset:26px 22px auto;display:flex;align-items:center;gap:9px;color:#fff;text-shadow:0 2px 3px #204a61;font-size:12px}.program-brand b{font-size:24px}.program-brand i{width:6px;height:6px;background:#93edff;border-radius:50%;box-shadow:0 0 12px #8eeaff}.program-brand small{margin-left:auto;font-size:9px;color:#fff8e9}
+.program-menu{position:absolute;left:18px;top:88px;width:166px;padding:8px 9px 10px;border:1px solid #e4f4f0aa;background:#ecf8ed;border-radius:12px;z-index:24}.program-menu h2{font-size:19px;color:#163e49;margin:0;text-shadow:0 1px #fff}.program-menu>p{font-size:10px;margin:3px 0 8px;color:#234e5b}.program-menu #program-menu-list>div{display:flex;align-items:center;gap:7px;min-height:30px;padding:3px 0}.program-menu i{display:grid;place-items:center;width:23px;height:23px;font-size:20px;font-style:normal;flex:none}.program-menu i img{width:100%;height:100%;object-fit:contain}.program-menu b{font-size:13px;line-height:1.4;overflow-wrap:anywhere}.program-menu .playing{color:#946213;background:#fff4cf;border-radius:6px}
+.program-ranking{position:absolute;right:24px;top:92px;width:236px;min-height:188px;padding:13px 12px 11px;border:1px solid #fff8e8aa;border-radius:13px;background:#f9f4e4;box-shadow:0 2px 6px #4a667526;z-index:24}.program-ranking header{display:flex;align-items:center;gap:7px;font-size:11px}.program-ranking header b{flex:1;font-size:12px}.program-ranking header>span{padding:1px 5px;color:#896d4c;border:1px solid #c9bca5;border-radius:5px;font-size:8px}.program-ranking header small{font-size:9px}.program-ranking ol{padding:0;list-style:none;margin:10px 0 12px}.program-ranking li{display:grid;grid-template-columns:16px minmax(0,1fr) auto;align-items:center;gap:5px;line-height:22px;font-size:10px}.program-ranking li b{font-weight:500;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.program-ranking em{font-style:normal;color:#825e2d;font-weight:700;font-size:9px}.program-total{padding-top:8px;border-top:1px solid #c8c4b6;text-align:center}.program-total>b{font-size:15px;color:#865821;display:block}.program-total small{font-size:11px;display:block;margin-top:4px;color:#435f67}
+.program-character{position:absolute;top:210px;left:0;width:540px;height:590px;z-index:20}.program-character video{display:block;width:100%;height:100%;object-fit:cover}.program-character video[data-full=true]{position:absolute;left:0;top:-210px;width:540px;height:960px;object-fit:contain;background:#07162b;z-index:40}.program-current{position:absolute;bottom:165px;left:50%;transform:translateX(-50%);background:#fff6dfed;border:1px solid #d5be8f;border-radius:20px;padding:6px 14px;color:#816030;font-size:10px;white-space:nowrap;z-index:26}.program-gift-toast{position:absolute;top:56px;left:20px;min-width:290px;max-width:490px;display:flex;gap:12px;align-items:center;background:#24405bdf;border:1px solid #fff8;border-radius:17px;padding:14px 20px;color:#fff;z-index:32}.program-gift-toast>span{font-size:40px}.program-gift-toast b{font-size:17px;color:#fff0a8}.program-gift-toast p{margin:5px 0 0;font-size:17px}
+.program-dialogue{position:absolute;left:24px;right:24px;bottom:20px;height:139px;padding:15px 18px;border:1px solid #ead7b4;border-radius:12px;background:#f8e6cfff;box-shadow:0 2px 6px #7e654826;z-index:30}.program-dialogue>b{font-size:12px;color:#8f6e3d}.program-dialogue p{font-size:16px;line-height:1.65;font-weight:600;color:#3c3029;margin:8px 0 0;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}.program-credit{position:absolute;bottom:4px;left:20px;right:20px;font-size:6px;text-align:center;color:#6b523a;z-index:32}#program-media-error{position:absolute;top:50%;left:40px;right:40px;z-index:50;background:#fff1df;padding:15px;border-radius:10px;font-size:12px;color:#973f2b}
+#program-overlay[data-builtin-fallback=true] .program-character video{animation:program-sway 1s ease-in-out infinite;transform-origin:50% 85%}#program-overlay[data-motion=piano][data-builtin-fallback=true] .program-character video{animation:program-piano .7s ease-in-out infinite}#program-overlay[data-motion=arrival][data-builtin-fallback=true] .program-character video{animation:program-bounce .7s ease-in-out infinite}#program-overlay[data-running=false] video{animation-play-state:paused!important}
+@keyframes program-sway{0%,100%{transform:rotate(-2deg) translateY(0)}50%{transform:rotate(2deg) translateY(-5px)}}@keyframes program-piano{0%,100%{transform:translateY(2px)}50%{transform:translateY(-4px)}}@keyframes program-bounce{0%,100%{transform:translateY(0)}50%{transform:translateY(-12px)}}
+#stage[data-orientation=landscape] #program-overlay{background-size:cover;background-position:center 58%}#stage[data-orientation=landscape] .program-character{left:210px;top:110px;width:540px;height:400px;overflow:hidden}#stage[data-orientation=landscape] .program-character video{height:590px;transform:translateY(-95px)}#stage[data-orientation=landscape] .program-character video[data-full=true]{position:fixed;inset:0;width:960px;height:540px;transform:none}#stage[data-orientation=landscape] .program-brand{top:18px}#stage[data-orientation=landscape] .program-menu{top:70px;width:176px}#stage[data-orientation=landscape] .program-ranking{top:70px;right:20px;width:220px}#stage[data-orientation=landscape] .program-dialogue{height:80px;bottom:20px;left:210px;right:245px;padding:10px 16px}#stage[data-orientation=landscape] .program-dialogue p{font-size:13px;margin-top:4px;-webkit-line-clamp:2}#stage[data-orientation=landscape] .program-current{bottom:108px}#stage[data-orientation=landscape] .program-gift-toast{top:68px;left:210px}
+@media(prefers-reduced-motion:reduce){#program-overlay video{animation:none!important}}
+
+#program-overlay[data-full=true] .program-character{z-index:40}#program-overlay[data-full=true] .program-brand,#program-overlay[data-full=true] .program-menu,#program-overlay[data-full=true] .program-ranking,#program-overlay[data-full=true] .program-dialogue{visibility:hidden}#program-overlay[data-full=true] .program-credit,#program-overlay[data-full=true] .program-current{z-index:45}#program-overlay[data-full=true] .program-gift-toast{z-index:46}
+
+#program-talk-canvas{display:block;position:absolute;inset:0;width:540px;height:590px}#stage[data-orientation=landscape] #program-talk-canvas{transform:translateY(-95px)}
+
+.program-menu #program-menu-list>div{min-height:26px;padding:2px 0}
+
+.program-menu .gift-follow-label{width:55px;font-size:11px;white-space:nowrap;color:#186b7c;font-weight:700}.program-menu i:not(.gift-follow-label){width:30px;height:30px}.program-menu #program-menu-list>div{min-height:30px}.program-gift-toast>span img{display:block;width:48px;height:48px;object-fit:contain}
+
+/* Reference-style floating programme list: no card, no row backgrounds. */
+.program-menu{left:25px;top:94px;width:181px;box-sizing:border-box;padding:0;border:0;border-radius:0;background:none;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none}
+.program-menu h2,.program-menu>p,.program-menu b,.program-menu .gift-follow-label{font-family:'Microsoft YaHei','Microsoft YaHei UI','SimHei',sans-serif;color:#fff;font-weight:900;-webkit-text-stroke:2.6px #173d42;paint-order:stroke fill;text-shadow:0 1px 2px rgba(0,0,0,.8);letter-spacing:0}
+.program-menu h2{font-size:18px;line-height:23px;margin:0;padding:0;-webkit-text-stroke-width:2.8px}.program-menu>p{font-size:11px;line-height:16px;margin:0 0 7px;padding:0;-webkit-text-stroke-width:2.2px}
+.program-menu #program-menu-list{display:grid;gap:1px}.program-menu #program-menu-list>div,.program-menu #program-menu-list>div:nth-child(even),.program-menu #program-menu-list>div.playing{display:flex;align-items:center;gap:6px;min-height:29px;box-sizing:border-box;padding:0;border:0;border-radius:0;background:none;box-shadow:none}
+.program-menu i:not(.gift-follow-label){display:grid;place-items:center;width:26px;height:26px;flex:none;filter:drop-shadow(0 1px 1px rgba(10,35,45,.28))}.program-menu b{font-size:15px;line-height:22px;white-space:nowrap;overflow:visible}.program-menu .gift-follow-label{width:47px;font-size:12px;line-height:26px;white-space:nowrap;-webkit-text-stroke-width:2px}.program-menu .playing b{color:#fff1aa}
+#stage[data-orientation=landscape] .program-menu{left:25px;top:74px;width:181px}#stage[data-orientation=landscape] .program-menu #program-menu-list>div{min-height:29px}
+.program-ranking{background:linear-gradient(145deg,rgba(255,250,235,.77),rgba(255,249,234,.5));border-color:rgba(255,255,255,.72);border-radius:18px;box-shadow:0 8px 24px rgba(48,72,81,.12),inset 0 1px rgba(255,255,255,.8);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+
+/* VRM avatar fills the existing character region; video performances keep their own layer. */
+#program-vrm-canvas{display:block;position:absolute;inset:0;width:540px;height:590px;pointer-events:none}
+#stage[data-orientation=landscape] #program-vrm-canvas{height:400px;transform:none}
+#program-avatar-error{position:absolute;left:24px;right:24px;bottom:170px;z-index:48;padding:10px 14px;background:#fff3dfef;color:#7e4720;border-radius:10px;font-size:12px}
+
+/* Original illustrated seaside studio and clear, transparent local clock. */
+.program-brand{right:180px;top:25px;z-index:55;text-shadow:0 1px 4px #214d67,0 0 12px #214d6755}.program-brand b{font-size:23px}.program-brand>span{font-size:10px;white-space:nowrap}
+.program-clock{position:absolute;top:22px;right:23px;z-index:65;display:flex;flex-direction:column;align-items:flex-end;gap:3px;color:#fff;background:transparent;border:0;box-shadow:none;pointer-events:none;text-shadow:0 1px 3px #16455ed9,0 0 10px #16455e66;font-variant-numeric:tabular-nums;font-family:'Segoe UI','Microsoft YaHei UI',sans-serif}
+.program-clock>span{font-size:11px;letter-spacing:1px;font-weight:600}.program-clock>time{font-size:27px;line-height:1.05;letter-spacing:1.5px;font-weight:600}
+#stage[data-orientation=landscape] #program-overlay{background-image:url('/media/program/user-underwater-room.webp?v=20261110-livefix4');background-position:center;background-size:cover}
+#stage[data-orientation=landscape] .program-brand{top:22px;right:250px}#stage[data-orientation=landscape] .program-clock{top:17px;right:25px}#stage[data-orientation=landscape] .program-clock>span{font-size:10px}#stage[data-orientation=landscape] .program-clock>time{font-size:25px}
+
+/* Dream aquarium background: independently composed for portrait and landscape. */
+#program-overlay .program-credit{color:#c3e3ee;text-shadow:0 1px 3px #071729}
+
+/* Full body standing space ends above the dialogue, including the feet. */
+#program-overlay[data-vrm=true]:not([data-performing=true]) .program-character{top:290px;height:500px;overflow:visible}
+#program-vrm-canvas{height:500px}
+#stage[data-orientation=landscape] #program-overlay[data-vrm=true]:not([data-performing=true]) .program-character{top:120px;height:305px;overflow:visible}
+#stage[data-orientation=landscape] #program-vrm-canvas{height:305px}
+
+/* User supplied underwater room. Keep original aspect ratio in both layouts. */
+#program-overlay{background-position:center center;background-size:cover}
+#stage[data-orientation=landscape] #program-overlay{background-position:center 49%;background-size:cover}
+.program-brand,.program-clock{text-shadow:0 1px 4px #071d3df2,0 0 10px #071d3da6}
+
+/* Clear broadcast typography. Keep the list floating and the clock transparent. */
+#program-overlay{font-family:'Microsoft YaHei','Microsoft YaHei UI',sans-serif;text-rendering:optimizeLegibility}
+.program-menu{left:22px;top:96px;width:222px}
+.program-menu h2,.program-menu>p,.program-menu b,.program-menu .gift-follow-label{font-weight:700;-webkit-text-stroke:0;paint-order:normal;text-shadow:-1px 0 #082f45,1px 0 #082f45,0 -1px #082f45,0 1px #082f45;letter-spacing:0}
+.program-menu h2{font-size:25px;line-height:32px}.program-menu>p{font-size:13px;line-height:20px;margin-bottom:10px}
+.program-menu #program-menu-list{gap:4px}
+.program-menu #program-menu-list>div,.program-menu #program-menu-list>div:nth-child(even),.program-menu #program-menu-list>div.playing{min-height:39px;gap:8px}
+.program-menu i:not(.gift-follow-label){width:36px;height:36px;filter:none}
+.program-menu i img{display:block;width:36px;height:36px;object-fit:contain;image-rendering:auto;filter:none}
+.program-menu-copy{display:flex;flex-direction:column;min-width:0;gap:1px}
+.program-menu b{font-size:17px;line-height:22px;white-space:nowrap;display:block}
+.program-menu .program-trigger{font-size:11px;line-height:14px;font-weight:600;color:#fff9d9;text-shadow:0 1px #082f45,1px 0 #082f45,-1px 0 #082f45}
+.program-menu .gift-follow-label{width:36px;font-size:12px;line-height:16px;white-space:normal;text-align:center}
+.program-ranking{right:22px;top:98px;width:246px;min-height:230px;padding:15px 14px 14px;background:#effbfff5;border:1px solid #fff;border-radius:15px;backdrop-filter:none;-webkit-backdrop-filter:none;box-shadow:0 2px 0 #174b6640;color:#123e52;text-shadow:none}
+.program-ranking header{gap:7px;align-items:center}.program-ranking header b{font-size:19px;font-weight:700}.program-ranking header>span{font-size:10px;color:#294f60;border-color:#a2bbc6}.program-ranking header small{font-size:12px;font-weight:600}
+.program-ranking ol{margin:12px 0}.program-ranking li{grid-template-columns:22px minmax(0,1fr) auto;gap:7px;min-height:30px;line-height:24px;font-size:13px}.program-ranking li>span{font-weight:700;color:#527286}.program-ranking li b{font-size:14px;font-weight:700;color:#143f53}.program-ranking em{font-size:12px;font-weight:700;color:#93540c}
+.program-total{border-top-color:#b8cdd7;padding-top:9px}.program-total>b{font-size:17px;color:#86500e}.program-total small{font-size:12px;color:#34596b;margin-top:5px}
+.program-clock{top:20px;right:22px;gap:3px;filter:none;opacity:1;font-family:'Segoe UI','Microsoft YaHei',sans-serif;text-shadow:-1px 0 #0a344d,1px 0 #0a344d,0 -1px #0a344d,0 1px #0a344d}
+.program-clock>span{font-size:14px;line-height:20px;font-weight:700;letter-spacing:0}.program-clock>time{font-size:34px;line-height:39px;font-weight:700;letter-spacing:.4px}
+.program-brand{top:22px;right:222px;text-shadow:0 1px #113b54}.program-brand b{font-size:24px}.program-brand>span{font-size:10px}
+#stage[data-orientation=landscape] .program-menu{left:24px;top:75px;width:228px}
+#stage[data-orientation=landscape] .program-menu #program-menu-list>div{min-height:35px;gap:8px}
+#stage[data-orientation=landscape] .program-menu #program-menu-list{gap:2px}
+#stage[data-orientation=landscape] .program-menu i:not(.gift-follow-label),#stage[data-orientation=landscape] .program-menu i img{width:32px;height:32px}
+#stage[data-orientation=landscape] .program-menu h2{font-size:23px;line-height:29px}
+#stage[data-orientation=landscape] .program-menu>p{margin-bottom:7px;font-size:12px}
+#stage[data-orientation=landscape] .program-menu b{font-size:16px;line-height:20px}
+#stage[data-orientation=landscape] .program-menu .program-trigger{font-size:10px;line-height:13px}
+#stage[data-orientation=landscape] .program-ranking{right:22px;top:94px;width:234px}
+#stage[data-orientation=landscape] .program-clock{top:16px;right:24px}
+#stage[data-orientation=landscape] .program-clock>span{font-size:14px}
+#stage[data-orientation=landscape] .program-clock>time{font-size:32px;line-height:36px}
+.program-gift-toast>span img{width:56px;height:56px;filter:none}
+.program-menu .gift-follow-label{width:40px;flex:none;font-size:11px;white-space:nowrap;letter-spacing:-.3px}
+
+/* Readable identity next to the programme title, without a blurred glow. */
+#program-overlay .program-brand{gap:9px;align-items:center}
+#program-overlay .program-brand>span{display:inline-block;flex:none;font-size:14px;line-height:22px;font-weight:700;letter-spacing:.5px;color:#fff;white-space:nowrap;opacity:1;filter:none;-webkit-text-stroke:0;text-shadow:-1px 0 #082d44,1px 0 #082d44,0 -1px #082d44,0 1px #082d44}
+
+/* Transparent performances preserve the supplied scene and the complete dancer. */
+#program-overlay[data-transparent=true] .program-character{top:290px;left:35px;width:470px;height:500px;overflow:visible}
+#program-overlay[data-transparent=true] #program-performance-player{width:100%;height:100%;object-fit:contain;background:transparent;transform:none;filter:none}
+#stage[data-orientation=landscape] #program-overlay[data-transparent=true] .program-character{left:210px;top:95px;width:540px;height:330px;overflow:visible}
+#stage[data-orientation=landscape] #program-overlay[data-transparent=true] #program-performance-player{width:100%;height:100%;object-fit:contain;transform:none;background:transparent}
+#program-overlay .program-credit{display:none!important}
+

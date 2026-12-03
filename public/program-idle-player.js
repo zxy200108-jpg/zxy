@@ -1,0 +1,6 @@
+export class ProgramIdlePlayer{
+ constructor(video){this.video=video;this.id=null;this.source='';this.latest=null;this.blocked=false;this.retryAt=0;video.loop=false;video.muted=true;video.addEventListener('loadedmetadata',()=>{this.seek();this.sync();});}
+ update(data,blocked=false){this.latest=data;this.blocked=blocked;const state=data.program?.idle;this.current=state;const active=data.config?.sceneTheme==='program'&&data.state.broadcastMode!=='lounge';if(!active||data.program?.current||blocked){this.video.pause();this.video.hidden=true;return;}this.video.hidden=false;if(state&&state.id!==this.id){this.id=state.id;this.video.pause();if(state.url!==this.source){this.source=state.url;this.video.src=state.url;this.video.load?.();}this.seek();}if(state&&Math.abs(this.video.currentTime-state.offset)>1)this.seek();this.sync();}
+ seek(){if(!this.current||!Number.isFinite(this.video.duration)||this.video.duration<=0)return;try{this.video.currentTime=Math.min(this.current.offset||0,Math.max(0,this.video.duration-.05));}catch{}}
+ sync(){const d=this.latest,run=d?.config?.sceneTheme==='program'&&d.state.broadcastMode!=='lounge'&&d.state.running&&!d.program?.current&&!this.blocked;if(!run){this.video.pause();return;}if(this.video.paused&&!this.video.ended&&Date.now()>=this.retryAt)this.video.play().catch(()=>{this.retryAt=Date.now()+3000;});}
+}

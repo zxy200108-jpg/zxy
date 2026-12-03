@@ -1,0 +1,2 @@
+Three.js 0.180.0; @pixiv/three-vrm and related @pixiv packages 3.4.2. Bundled locally; build with esbuild 0.25.11.
+Avatar models are user-provided and NOT included in this distribution.

@@ -1,0 +1,9 @@
+/* Keep the reply beside the head, well above the platform's bottom chat area. */
+#stage[data-program=true] #program-overlay .program-dialogue{position:absolute;top:378px;bottom:auto;left:258px;right:14px;width:auto;height:auto;min-height:0;max-height:212px;box-sizing:border-box;padding:12px 15px 14px;background:#fffaf2f5;border:1px solid #e4cfb2;border-radius:19px 19px 19px 5px;box-shadow:0 5px 18px #173d4833;z-index:52;visibility:visible;overflow:visible}
+#stage[data-program=true] #program-overlay .program-dialogue[hidden]{display:none!important}
+#stage[data-program=true] #program-overlay .program-dialogue:after{content:'';position:absolute;left:-9px;top:32px;width:15px;height:15px;background:#fffaf2;border-left:1px solid #e4cfb2;border-bottom:1px solid #e4cfb2;transform:rotate(45deg)}
+#stage[data-program=true] #program-overlay .program-dialogue>b{font-size:10px;line-height:14px;font-weight:600;letter-spacing:.3px;color:#967a53}
+#stage[data-program=true] #program-overlay .program-dialogue p{margin:5px 0 0;font-size:16px;font-weight:500;line-height:1.6;letter-spacing:.2px;color:#453f38;max-height:164px;display:-webkit-box;-webkit-line-clamp:6;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;text-shadow:none}
+#stage[data-orientation=landscape][data-program=true] #program-overlay .program-dialogue{top:176px;bottom:auto;left:205px;right:auto;width:230px;max-height:190px;padding:11px 15px;border-radius:17px 17px 17px 5px}
+#stage[data-orientation=landscape][data-program=true] #program-overlay .program-dialogue p{font-size:15px;line-height:1.6;max-height:140px;-webkit-line-clamp:5}
+#stage[data-orientation=landscape][data-program=true] #program-overlay .program-dialogue:after{left:auto;right:-8px;transform:rotate(225deg)}

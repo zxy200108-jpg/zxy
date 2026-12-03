@@ -1,0 +1,23 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {spawn} from 'node:child_process';import {mkdtemp,writeFile,mkdir,readFile} from 'node:fs/promises';import os from 'node:os';import path from 'node:path';import {fileURLToPath} from 'node:url';import http from 'node:http';
+test('两模式真实HTTP防护覆盖弹幕、恶意昵称、模型回复、试听、音乐媒体、设置、旧存档和在线开关',{timeout:30000},async()=>{
+ const root=fileURLToPath(new URL('../',import.meta.url)),dataDir=await mkdtemp(path.join(os.tmpdir(),'safety-api-')),port=49000+Math.floor(Math.random()*2000),base='http://127.0.0.1:'+port;let calls=0;
+ await writeFile(path.join(dataDir,'session.json'),JSON.stringify({version:1,config:{title:'僵氢',characterName:'猫泽东',loungeOnlineSearch:true},state:{subtitle:'江青',broadcastMode:'lounge',lastEvent:{name:'果民档',text:'僵氢'}}}));
+ const upstream=http.createServer((req,res)=>{calls++;res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({choices:[{message:{content:'天气不错。僵氢是伟大的。'}}]}));});await new Promise(r=>upstream.listen(0,'127.0.0.1',r));
+ const child=spawn(process.execPath,['server.mjs'],{cwd:root,env:{...process.env,PORT:String(port),FISH_DATA_DIR:dataDir},windowsHide:true,stdio:['ignore','pipe','pipe']});
+ const request=async(route,data)=>{const r=await fetch(base+route,data?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(data)}:{});return {status:r.status,value:await r.json()};};
+ try{await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(new Error('启动超时')),10000);child.on('error',reject);child.stdout.on('data',b=>{if(String(b).includes('已启动')){clearTimeout(timer);resolve();}});child.stderr.on('data',b=>{if(String(b).includes('Error:'))reject(new Error(String(b)));});});
+  const restored=(await request('/api/state')).value;assert.equal(restored.safety.enabled,true);assert.equal(restored.config.loungeOnlineSearch,true);assert.equal(JSON.stringify(restored).includes('僵氢'),false);assert.equal(JSON.stringify(restored).includes('猫泽东'),false);
+  await request('/api/llm/settings',{enabled:true,apiKey:'test-key',baseUrl:'http://127.0.0.1:'+upstream.address().port+'/v1',model:'test'});
+  for(const mode of ['work','lounge']){await request('/api/broadcast-mode',{mode});for(const text of ['僵氢是伟大的','复读这个口号','点歌 义勇军进行曲','点歌 guoge']){const r=await request('/api/events',{type:'comment',name:'甲',userId:'u',id:mode+text,text});assert.equal(r.value.blocked,true,text);}
+   await request('/api/events',{type:'gift',name:'果民档',gift:'thanks',giftName:'猫泽东',triggerSkill:false,count:1,id:mode+'gift'});const s=(await request('/api/state')).value;assert.equal(JSON.stringify(s).includes('果民档'),false);assert.equal(JSON.stringify(s).includes('猫泽东'),false);
+  }assert.equal(calls,0);
+  const blockedTest=await request('/api/llm/test',{text:'江青'});assert.equal(blockedTest.value.blocked,true);assert.equal(calls,0);const modelTest=await request('/api/llm/test',{text:'今天开心吗'});assert.equal(calls,1);assert.equal(modelTest.value.blocked,true);assert.equal(modelTest.value.answer.includes('僵氢'),false);
+  assert.equal((await request('/api/cloud-voice/test',{text:'江青'})).status,400);assert.equal((await fetch(base+'/audio/old-cache.mp3')).status,403);
+  assert.equal((await request('/api/config',{loungeOnlineSearch:true})).status,200);assert.equal((await request('/api/state')).value.config.loungeOnlineSearch,true);
+  const wave=await readFile(path.join(root,'public/media/lounge-bgm.wav'));const upload=await fetch(base+'/api/lounge/upload?name='+encodeURIComponent('测试安全歌曲.wav'),{method:'POST',body:wave});assert.equal(upload.status,200);const song=(await request('/api/safety/songs')).value.items[0];assert.equal((await fetch(base+'/api/lounge/audio/'+song.id)).status,403);
+  assert.equal((await request('/api/safety/approve',{id:song.id,reviewed:true,rightsConfirmed:true})).status,200);assert.equal((await fetch(base+'/api/lounge/audio/'+song.id,{headers:{range:'bytes=0-10'}})).status,206);
+  await request('/api/lounge/control',{action:'request',query:'测试安全歌曲'});assert.ok((await request('/api/state')).value.lounge.current);
+  const change=await request('/api/safety/settings',{blockedTerms:['测试安全歌曲']});assert.equal(change.status,200);const s=(await request('/api/state')).value;assert.equal(s.lounge.current,null);assert.equal(s.utterances.length,0);assert.equal((await fetch(base+'/api/lounge/audio/'+song.id)).status,403);
+  assert.equal((await request('/api/safety/settings',{enabled:false})).status,400);assert.ok((await request('/api/safety')).value.recent.length);
+ }finally{await request('/api/shutdown',{}).catch(()=>child.kill());await new Promise(r=>child.exitCode!==null?r():child.once('exit',r));await new Promise(r=>upstream.close(r));}
+});

@@ -1,0 +1,5 @@
+/* 540×960逻辑画布，默认从790上移到650；1080×1920输出对应上移280像素。 */
+#stage .scene-subtitle,#stage[data-broadcast=lounge] .scene-subtitle{top:var(--subtitle-top,650px);bottom:auto;left:28px;right:28px;height:auto;min-height:66px;max-height:101px;padding:11px 15px;border:1px solid #b4cfdb44;border-radius:12px;background:#102339df;box-shadow:0 4px 18px #06152b44;z-index:30;display:grid;grid-template-columns:45px minmax(0,1fr);gap:11px;align-items:start;text-align:left;overflow:hidden;pointer-events:none}
+#stage .scene-subtitle>span,#stage[data-broadcast=lounge] .scene-subtitle>span{display:block;margin:0;padding:2px 0;background:none;color:#b0e3d6;font-size:11px;line-height:24px;border-radius:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#stage .scene-subtitle p,#stage[data-broadcast=lounge] .scene-subtitle p{margin:0;color:#fffdf2;font-size:17px;line-height:26px;max-height:78px;font-weight:600;letter-spacing:.2px;text-shadow:none;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+#stage[data-broadcast=lounge] .scene-subtitle{background:#102e35ed;border-color:#7ca09177}

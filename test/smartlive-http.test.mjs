@@ -1,0 +1,20 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';import {mkdtemp,mkdir,rename,rm,readFile} from 'node:fs/promises';import os from 'node:os';import path from 'node:path';import {fileURLToPath} from 'node:url';
+const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
+test('HTTP：写盘故障回滚礼物、恢复只计一次、下播暂停、记忆跨场删除',{timeout:30000},async()=>{
+ const dataDir=await mkdtemp(path.join(os.tmpdir(),'fish-smart-http-')),port=35000+Math.floor(Math.random()*10000),base='http://127.0.0.1:'+port;let child,stderr='';
+ async function launch(){child=spawn(process.execPath,['server.mjs'],{cwd:root,env:{...process.env,FISH_DATA_DIR:dataDir,PORT:String(port)},stdio:['ignore','pipe','pipe'],windowsHide:true});child.stderr.on('data',b=>stderr+=b);await new Promise((resolve,reject)=>{const timeout=setTimeout(()=>reject(Error('启动超时 '+stderr)),10000);child.stdout.on('data',b=>{if(String(b).includes('已启动')){clearTimeout(timeout);resolve();}});child.once('exit',code=>{clearTimeout(timeout);reject(Error('退出 '+code+' '+stderr));});});}
+ async function request(url,body){const r=await fetch(base+url,body===undefined?{}:{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});return {status:r.status,data:await r.json()};}
+ async function stop(){if(!child||child.exitCode!==null)return;const exit=new Promise(resolve=>child.once('exit',resolve));await request('/api/shutdown',{});await exit;}
+ try{await launch();assert.equal((await request('/api/health')).data.build,'20261111-programfix1');await request('/api/config',{sceneTheme:'program',autoPatrol:false});await request('/api/command',{action:'start'});
+  const raw={id:'disk-failure-gift',room:'offline-test',type:'gift',userId:'u',name:'小明',giftName:'鲜花',giftId:'gift-1',repeatCount:1},before=(await request('/api/state')).data,session=path.join(dataDir,'session.json');await rename(session,session+'.saved');await mkdir(session);
+  assert.equal((await request('/api/douyin/test',raw)).status,400);let state=(await request('/api/state')).data;assert.equal(state.state.gifts,before.state.gifts);assert.equal(state.program.gifts,before.program.gifts);assert.equal(state.system.douyin.recovery.pending,1);
+  await rm(session,{recursive:true});await rename(session+'.saved',session);assert.equal((await request('/api/douyin/recover',{})).status,200);state=(await request('/api/state')).data;assert.equal(state.state.gifts,before.state.gifts+1);assert.equal(state.program.gifts,before.program.gifts+1);assert.equal(state.program.delivery.pendingThanks,1);assert.equal(state.system.douyin.recovery.pending,0);assert.equal((await request('/api/douyin/test',raw)).data.duplicate,true);
+  await request('/api/douyin/test',{id:'stats',room:'offline-test',type:'room_stats',online:88});assert.equal((await request('/api/state')).data.system.replies.attention.online,88);
+  await request('/api/events',{id:'public-memory',source:'douyin',type:'comment',name:'甲',userId:'person',text:'今天在海边散步'});let memory=(await request('/api/viewer-memory')).data;assert.equal(memory.viewers.length,1);
+  await stop();await launch();memory=(await request('/api/viewer-memory')).data;assert.equal(memory.viewers[0].key,'douyin:person');assert.equal((await request('/api/events',{id:'forget',source:'douyin',type:'comment',name:'甲',userId:'person',text:'忘记我'})).data.forgotten,true);assert.equal((await request('/api/viewer-memory')).data.viewers.length,0);
+  await request('/api/events',{id:'new-chat',source:'douyin',type:'comment',name:'甲',userId:'person',text:'你好呀'});assert.equal((await request('/api/viewer-memory')).data.viewers.length,0);
+  await request('/api/command',{action:'start'});assert.equal((await request('/api/events',{id:'live-end',source:'douyin',type:'live_end'})).status,200);state=(await request('/api/state')).data;assert.equal(state.state.running,false);assert.equal(state.program.current,null);assert.equal(state.system.replies.attention.liveEnded,true);
+  await stop();assert.equal(JSON.parse(await readFile(session,'utf8')).state.gifts,before.state.gifts+1);
+ }finally{await stop().catch(()=>child?.kill());}
+});

@@ -1,0 +1,18 @@
+{
+  "allowAntisocialOrHateUsage": false,
+  "allowExcessivelySexualUsage": false,
+  "allowExcessivelyViolentUsage": false,
+  "allowPoliticalOrReligiousUsage": false,
+  "allowRedistribution": false,
+  "authors": [
+    "木子恶魔"
+  ],
+  "avatarPermission": "onlyAuthor",
+  "commercialUsage": "personalNonProfit",
+  "creditNotation": "required",
+  "licenseUrl": "https://vrm.dev/licenses/1.0/",
+  "modification": "prohibited",
+  "name": "蓝色小肥鱼Deepseek",
+  "thumbnailImage": 7,
+  "version": "undefined"
+}
