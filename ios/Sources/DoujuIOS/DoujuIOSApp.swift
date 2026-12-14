@@ -3,10 +3,18 @@ import WebKit
 
 @main
 struct DoujuIOSApp: App {
+    @State private var showsVideoExport = false
+
     var body: some Scene {
         WindowGroup {
-            DoujuWebView()
-                .ignoresSafeArea(.container, edges: [.bottom])
+            NavigationStack {
+                DoujuWebView()
+                    .ignoresSafeArea(.container, edges: [.bottom])
+                    .toolbar {
+                        Button("视频合成") { showsVideoExport = true }
+                    }
+                    .sheet(isPresented: $showsVideoExport) { VideoExportView() }
+            }
         }
     }
 }
