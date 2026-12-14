@@ -37,6 +37,39 @@ final class LocalAPIStore {
         }
     }
 
+    struct TextChannel {
+        let base: String
+        let model: String
+        let key: String
+    }
+
+    func textChannel() -> TextChannel? {
+        queue.sync {
+            let rows = (tables["ai-configs"] ?? []).filter {
+                $0["deleted_at"] == nil && $0["service_type"] as? String == "text" && $0["is_active"] as? Bool != false
+            }.sorted {
+                ($0["is_default"] as? Bool == true ? 1 : 0) > ($1["is_default"] as? Bool == true ? 1 : 0)
+            }
+            for row in rows {
+                guard let id = row["id"] as? Int, let base = row["base_url"] as? String else { continue }
+                let model = row["default_model"] as? String ?? row["model"] as? String ?? (row["model"] as? [String])?.first ?? ""
+                guard !model.isEmpty else { continue }
+                let query: [String: Any] = [
+                    kSecClass as String: kSecClassGenericPassword,
+                    kSecAttrService as String: "com.douju.ios.ai-configs",
+                    kSecAttrAccount as String: String(id),
+                    kSecReturnData as String: true
+                ]
+                var value: CFTypeRef?
+                let status = SecItemCopyMatching(query as CFDictionary, &value)
+                guard status == errSecSuccess || status == errSecItemNotFound else { continue }
+                let key = (value as? Data).flatMap { String(data: $0, encoding: .utf8) } ?? ""
+                return TextChannel(base: base, model: model, key: key)
+            }
+            return nil
+        }
+    }
+
     private func route(_ request: URLRequest) -> (Int, Data) {
         guard let url = request.url else { return failure(400, "BAD_REQUEST", "请求地址无效") }
         let segments = url.path.removingPercentEncoding?.split(separator: "/").map(String.init) ?? []

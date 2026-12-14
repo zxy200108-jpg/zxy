@@ -1,6 +1,60 @@
 import Foundation
 
 enum ModelProbe {
+    static func generateStory(_ request: URLRequest, channel: LocalAPIStore.TextChannel?) async -> (Int, Data) {
+        guard let body = try? LocalAPIStore.jsonBody(request) else {
+            return failure(400, "BAD_REQUEST", "剧本请求格式无效")
+        }
+        guard (body["drama_id"] as? Int ?? 0) == 0 else {
+            return failure(501, "IOS_TASK_UNAVAILABLE", "请先生成剧本草稿，再手动保存到项目")
+        }
+        let premise = (body["premise"] as? String ?? body["prompt"] as? String ?? body["text"] as? String ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let count = body["episode_count"] as? Int ?? 1
+        guard !premise.isEmpty, (1...12).contains(count) else {
+            return failure(400, "BAD_REQUEST", "请输入故事梗概，分集数应为 1 至 12")
+        }
+        guard let channel, let base = URL(string: channel.base), base.scheme == "https",
+              base.host != nil, base.user == nil, base.password == nil, base.query == nil, base.fragment == nil else {
+            return failure(400, "CHANNEL_REQUIRED", "请先配置启用的 HTTPS 文本模型")
+        }
+        let versioned = base.path.isEmpty || base.path == "/" ? base.appendingPathComponent("v1") : base
+        var upstream = URLRequest(url: versioned.appendingPathComponent("chat/completions"), timeoutInterval: 90)
+        upstream.httpMethod = "POST"
+        upstream.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if !channel.key.isEmpty { upstream.setValue("Bearer " + channel.key, forHTTPHeaderField: "Authorization") }
+        let system = "你是短剧编剧。请生成 \(count) 集连续的中文剧本。仅返回 JSON 数组，每项包含整数 episode、标题 title 和正文 content。episode 从 1 连续编号。"
+        let style = body["style"] as? String ?? body["genre"] as? String ?? ""
+        let input = ["故事梗概：" + premise, "风格：" + style].joined(separator: "\n")
+        upstream.httpBody = try? JSONSerialization.data(withJSONObject: [
+            "model": channel.model, "messages": [["role": "system", "content": system], ["role": "user", "content": input]]
+        ])
+        let session = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        do {
+            let (data, response) = try await session.data(for: upstream)
+            guard let code = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(code) else {
+                return failure(502, "GENERATION_FAILED", "文本服务拒绝了生成请求")
+            }
+            guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let choices = object["choices"] as? [[String: Any]],
+                  let message = choices.first?["message"] as? [String: Any],
+                  let text = message["content"] as? String,
+                  let episodes = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [[String: Any]],
+                  episodes.count == count else { return failure(502, "INVALID_STORY", "模型没有返回完整的剧本数组") }
+            for (index, episode) in episodes.enumerated() {
+                guard episode["episode"] as? Int == index + 1,
+                      let title = episode["title"] as? String, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      let content = episode["content"] as? String, !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    return failure(502, "INVALID_STORY", "模型返回了缺少标题、内容或编号的分集")
+                }
+            }
+            return encode(200, ["success": true, "data": ["episodes": episodes]])
+        } catch {
+            return failure(502, "GENERATION_FAILED", "文本生成失败、超时或返回格式无效")
+        }
+    }
+
     static func discover(_ request: URLRequest) async -> (Int, Data) {
         guard let body = try? LocalAPIStore.jsonBody(request) else {
             return failure(400, "BAD_REQUEST", "渠道配置格式无效")

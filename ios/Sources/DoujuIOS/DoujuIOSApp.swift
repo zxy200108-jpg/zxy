@@ -44,13 +44,18 @@ private final class DoujuSchemeHandler: NSObject, WKURLSchemeHandler {
         }
 
         if urlSchemeTask.request.httpMethod == "POST",
-           ["/api/v1/ai-configs/test", "/api/v1/ai-configs/fetch-models"].contains(url.path) {
+           ["/api/v1/ai-configs/test", "/api/v1/ai-configs/fetch-models", "/api/v1/generation/story"].contains(url.path) {
             let id = ObjectIdentifier(urlSchemeTask as AnyObject)
             let request = urlSchemeTask.request
             probes[id] = Task { @MainActor [weak self] in
-                let (status, body) = await ModelProbe.discover(request)
+                let result: (Int, Data)
+                if url.path == "/api/v1/generation/story" {
+                    result = await ModelProbe.generateStory(request, channel: self?.apiStore.textChannel())
+                } else {
+                    result = await ModelProbe.discover(request)
+                }
                 guard let self, self.probes.removeValue(forKey: id) != nil, !Task.isCancelled else { return }
-                self.finish(urlSchemeTask, status: status, body: body, mime: "application/json")
+                self.finish(urlSchemeTask, status: result.0, body: result.1, mime: "application/json")
             }
             return
         }
