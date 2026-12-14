@@ -31,7 +31,7 @@ jobs:
           app=build/Build/Products/Release-iphoneos/DoujuIOS.app
           test -f "$app/Web/index.html"
           test -f "$app/prompt-defaults.json"
-          lipo -verify_arch arm64 "$app/DoujuIOS"
+          lipo "$app/DoujuIOS" -verify_arch arm64
           /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist" | grep -Fx com.douju.ios
           mkdir -p package/Payload
           ditto "$app" package/Payload/DoujuIOS.app
