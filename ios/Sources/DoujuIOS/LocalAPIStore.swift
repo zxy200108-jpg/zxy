@@ -3,7 +3,9 @@ import Security
 
 /// File-backed data store for the iOS edition. It keeps core project edits available offline.
 final class LocalAPIStore {
-    private let queue = DispatchQueue(label: "com.douju.ios.local-api")
+    // A recursive lock lets request handling call helpers that also guard the store,
+    // while background generation still serialises against foreground edits.
+    private let lock = NSRecursiveLock()
     private let fileURL: URL
     private var tables: [String: [[String: Any]]]
 
@@ -13,28 +15,57 @@ final class LocalAPIStore {
         fileURL = root.appendingPathComponent("douju-store.json")
         tables = (try? Data(contentsOf: fileURL))
             .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: [[String: Any]]] } ?? [:]
-        for name in ["dramas", "episodes", "characters", "scenes", "props", "assets", "storyboards", "settings", "prompt_overrides"] where tables[name] == nil {
+        for name in ["dramas", "episodes", "characters", "scenes", "props", "assets", "storyboards",
+                     "settings", "prompt_overrides", "async_tasks", "image_generations", "video_generations",
+                     "video_merges", "scene_model_map", "character_libraries", "scene_libraries",
+                     "prop_libraries"] where tables[name] == nil {
             tables[name] = []
+        }
+        // Android marks orphaned running rows as failed on startup; iOS does the same so a
+        // killed process never leaves a task spinning forever in the UI.
+        if var tasks = tables["async_tasks"], !tasks.isEmpty {
+            var changed = false
+            for index in tasks.indices {
+                let status = tasks[index]["status"] as? String ?? ""
+                guard ["pending", "processing", "running"].contains(status) else { continue }
+                tasks[index]["status"] = "failed"
+                tasks[index]["error"] = "应用上次退出时任务中断"
+                tasks[index]["updated_at"] = ISO8601DateFormatter().string(from: Date())
+                changed = true
+            }
+            if changed {
+                tables["async_tasks"] = tasks
+                if let data = try? JSONSerialization.data(withJSONObject: tables, options: [.sortedKeys]) {
+                    try? data.write(to: fileURL, options: .atomic)
+                }
+            }
         }
     }
 
+    /// Web route names for the three shared material libraries.
+    static let libraryTables: [String: String] = [
+        "character-library": "character_libraries",
+        "scene-library": "scene_libraries",
+        "prop-library": "prop_libraries"
+    ]
+
     func handle(_ request: URLRequest) -> (Int, Data) {
-        queue.sync {
-            let previous = tables
-            needsSave = false
-            let result = route(request)
-            guard needsSave else { return result }
-            // Commit the entire request once so batch edits are saved together.
-            do {
-                let data = try JSONSerialization.data(withJSONObject: tables, options: [.sortedKeys])
-                try data.write(to: fileURL, options: .atomic)
-            } catch {
-                tables = previous
-                NSLog("[Douju iOS API] store write failed: %@", String(describing: error))
-                return failure(500, "STORE_WRITE_FAILED", "保存失败，请检查可用空间后重试")
-            }
-            return result
+        lock.lock()
+        defer { lock.unlock() }
+        let previous = tables
+        needsSave = false
+        let result = route(request)
+        guard needsSave else { return result }
+        // Commit the entire request once so batch edits are saved together.
+        do {
+            let data = try JSONSerialization.data(withJSONObject: tables, options: [.sortedKeys])
+            try data.write(to: fileURL, options: .atomic)
+        } catch {
+            tables = previous
+            NSLog("[Douju iOS API] store write failed: %@", String(describing: error))
+            return failure(500, "STORE_WRITE_FAILED", "保存失败，请检查可用空间后重试")
         }
+        return result
     }
 
     struct TextChannel {
@@ -43,31 +74,34 @@ final class LocalAPIStore {
         let key: String
     }
 
-    func textChannel() -> TextChannel? {
-        queue.sync {
-            let rows = (tables["ai-configs"] ?? []).filter {
-                $0["deleted_at"] == nil && $0["service_type"] as? String == "text" && $0["is_active"] as? Bool != false
-            }.sorted {
-                ($0["is_default"] as? Bool == true ? 1 : 0) > ($1["is_default"] as? Bool == true ? 1 : 0)
-            }
-            for row in rows {
-                guard let id = row["id"] as? Int, let base = row["base_url"] as? String else { continue }
-                let model = row["default_model"] as? String ?? row["model"] as? String ?? (row["model"] as? [String])?.first ?? ""
-                guard !model.isEmpty else { continue }
-                let query: [String: Any] = [
-                    kSecClass as String: kSecClassGenericPassword,
-                    kSecAttrService as String: "com.douju.ios.ai-configs",
-                    kSecAttrAccount as String: String(id),
-                    kSecReturnData as String: true
-                ]
-                var value: CFTypeRef?
-                let status = SecItemCopyMatching(query as CFDictionary, &value)
-                guard status == errSecSuccess || status == errSecItemNotFound else { continue }
-                let key = (value as? Data).flatMap { String(data: $0, encoding: .utf8) } ?? ""
-                return TextChannel(base: base, model: model, key: key)
-            }
-            return nil
+    func textChannel() -> TextChannel? { channel(service: "text") }
+
+    /// Returns the first usable channel for a service type, preferring the default one.
+    func channel(service: String) -> TextChannel? {
+        lock.lock()
+        defer { lock.unlock() }
+        let rows = (tables["ai-configs"] ?? []).filter {
+            $0["deleted_at"] == nil && $0["service_type"] as? String == service && $0["is_active"] as? Bool != false
+        }.sorted {
+            ($0["is_default"] as? Bool == true ? 1 : 0) > ($1["is_default"] as? Bool == true ? 1 : 0)
         }
+        for row in rows {
+            guard let id = row["id"] as? Int, let base = row["base_url"] as? String else { continue }
+            let model = row["default_model"] as? String ?? row["model"] as? String ?? (row["model"] as? [String])?.first ?? ""
+            guard !model.isEmpty else { continue }
+            let query: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: "com.douju.ios.ai-configs",
+                kSecAttrAccount as String: String(id),
+                kSecReturnData as String: true
+            ]
+            var value: CFTypeRef?
+            let status = SecItemCopyMatching(query as CFDictionary, &value)
+            guard status == errSecSuccess || status == errSecItemNotFound else { continue }
+            let key = (value as? Data).flatMap { String(data: $0, encoding: .utf8) } ?? ""
+            return TextChannel(base: base, model: model, key: key)
+        }
+        return nil
     }
 
     private func route(_ request: URLRequest) -> (Int, Data) {
@@ -78,7 +112,15 @@ final class LocalAPIStore {
         }
         let method = request.httpMethod?.uppercased() ?? "GET"
         let parts = Array(segments.dropFirst(2))
+        guard !parts.isEmpty else { return failure(404, "NOT_FOUND", "接口不存在") }
         let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        // Multipart uploads must be handled before the JSON body parse.
+        if method == "POST", parts.count == 2, parts.first == "upload", parts[1] == "image" {
+            return uploadFile(request, intoAssets: false)
+        }
+        if method == "POST", parts.count == 2, parts.first == "assets", parts[1] == "upload" {
+            return uploadFile(request, intoAssets: true)
+        }
         let body: [String: Any]
         do {
             body = try Self.jsonBody(request)
@@ -128,6 +170,38 @@ final class LocalAPIStore {
             if parts.count == 1 && method == "POST" || parts.count == 2 && Int(parts[1]) != nil {
                 return aiConfig(tail: Array(parts.dropFirst()), method: method, query: query, body: body)
             }
+        }
+        if parts.first == "dramas", parts.count == 2, parts[1] == "examples", method == "GET" {
+            return success([[String: Any]]())
+        }
+        if parts.first == "tasks" {
+            return tasksRoute(parts: parts, method: method, query: query, body: body)
+        }
+        if parts.first == "images" {
+            return generationRoute(table: "image_generations", kind: "image", parts: parts,
+                                   method: method, query: query, body: body)
+        }
+        if parts.first == "videos" {
+            return generationRoute(table: "video_generations", kind: "video", parts: parts,
+                                   method: method, query: query, body: body)
+        }
+        if parts.first == "generation-history", method == "GET" {
+            return generationHistory(query: query)
+        }
+        if parts.first == "video-merges" {
+            return videoMerges(parts: parts, method: method, query: query, body: body)
+        }
+        if parts.first == "scene-model-map" {
+            return sceneModelMap(parts: parts, method: method, query: query, body: body)
+        }
+        if parts.first == "assets", parts.count == 2, parts[1] == "download-list", method == "GET" {
+            return assetsDownloadList(query: query)
+        }
+        if parts.first == "assets", parts.count == 2, parts[1] == "collect", method == "POST" {
+            return assetsCollect(body: body)
+        }
+        if let library = Self.libraryTables[parts[0]] {
+            return entities(table: library, tail: Array(parts.dropFirst()), method: method, query: query, body: body)
         }
         if parts.count == 3, parts[0] == "episodes", let id = Int(parts[1]),
            parts[2] == "storyboards", method == "GET" {
@@ -528,5 +602,345 @@ final class LocalAPIStore {
     private func response(_ status: Int, _ object: [String: Any]) -> (Int, Data) {
         let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data("{}".utf8)
         return (status, data)
+    }
+
+    // MARK: - 异步任务
+
+    /// Creates a persisted task row. Mirrors Android `TaskRunner.createTask`.
+    @discardableResult
+    func createTask(resourceID: String, kind: String, message: String) -> [String: Any] {
+        lock.lock()
+        defer { lock.unlock() }
+        var rows = tables["async_tasks"] ?? []
+        let now = timestamp()
+        let row: [String: Any] = [
+            "id": UUID().uuidString,
+            "resource_id": resourceID,
+            "type": kind,
+            "status": "processing",
+            "progress": 5,
+            "message": message,
+            "created_at": now,
+            "updated_at": now
+        ]
+        rows.append(row)
+        tables["async_tasks"] = rows
+        flush()
+        return row
+    }
+
+    func updateTask(id: String, patch: [String: Any]) {
+        lock.lock()
+        defer { lock.unlock() }
+        var rows = tables["async_tasks"] ?? []
+        guard let index = rows.firstIndex(where: { ($0["id"] as? String) == id }) else { return }
+        rows[index].merge(patch) { _, new in new }
+        rows[index]["updated_at"] = timestamp()
+        tables["async_tasks"] = rows
+        flush()
+    }
+
+    /// Updates one record outside a request cycle, used by background generation.
+    func updateRow(table: String, id: Int, patch: [String: Any]) {
+        lock.lock()
+        defer { lock.unlock() }
+        var rows = tables[table] ?? []
+        guard let index = rows.firstIndex(where: { ($0["id"] as? Int) == id }) else { return }
+        rows[index].merge(patch) { _, new in new }
+        rows[index]["updated_at"] = timestamp()
+        tables[table] = rows
+        flush()
+    }
+
+    private func flush() {
+        do {
+            let data = try JSONSerialization.data(withJSONObject: tables, options: [.sortedKeys])
+            try data.write(to: fileURL, options: .atomic)
+        } catch {
+            NSLog("[Douju iOS API] store flush failed: %@", String(describing: error))
+        }
+    }
+
+    private func tasksRoute(parts: [String], method: String, query: [URLQueryItem], body: [String: Any]) -> (Int, Data) {
+        if parts.count == 1, method == "GET" {
+            let resource = value("resource_id", query)
+            var rows = (tables["async_tasks"] ?? []).filter { row in
+                guard row["deleted_at"] == nil else { return false }
+                return resource.isEmpty || String(describing: row["resource_id"] ?? "") == resource
+            }
+            rows.sort { String(describing: $0["created_at"] ?? "") > String(describing: $1["created_at"] ?? "") }
+            return success(rows)
+        }
+        guard parts.count >= 2 else { return failure(404, "NOT_FOUND", "任务不存在") }
+        let id = parts[1].removingPercentEncoding ?? parts[1]
+        if parts.count == 2, method == "GET" {
+            guard let row = (tables["async_tasks"] ?? []).first(where: { ($0["id"] as? String) == id }) else {
+                return failure(404, "NOT_FOUND", "任务不存在")
+            }
+            return success(row)
+        }
+        if parts.count == 3, parts[2] == "cancel", method == "POST" {
+            return cancelTask(id: id, reason: body["reason"] as? String ?? "")
+        }
+        return failure(404, "NOT_FOUND", "任务不存在")
+    }
+
+    private func cancelTask(id: String, reason: String) -> (Int, Data) {
+        var rows = tables["async_tasks"] ?? []
+        guard let index = rows.firstIndex(where: { ($0["id"] as? String) == id }) else {
+            return failure(404, "NOT_FOUND", "任务不存在")
+        }
+        let status = rows[index]["status"] as? String ?? ""
+        let alreadyDone = ["completed", "failed", "canceled"].contains(status)
+        if !alreadyDone {
+            rows[index]["status"] = "failed"
+            rows[index]["error"] = reason.isEmpty ? "任务已取消" : reason
+            rows[index]["canceled"] = true
+            rows[index]["updated_at"] = timestamp()
+            tables["async_tasks"] = rows
+            persist()
+        }
+        return success(["ok": true, "already_done": alreadyDone, "task": tables["async_tasks"]?[index] ?? [:]])
+    }
+
+    // MARK: - 图片/视频生成记录
+
+    private func generationRoute(table: String, kind: String, parts: [String],
+                                 method: String, query: [URLQueryItem], body: [String: Any]) -> (Int, Data) {
+        if parts.count == 1 {
+            if method == "GET" {
+                var rows = (tables[table] ?? []).filter { $0["deleted_at"] == nil }
+                for key in ["drama_id", "storyboard_id", "scene_id", "character_id", "episode_id", "frame_type", "status"] {
+                    let wanted = value(key, query)
+                    if !wanted.isEmpty {
+                        rows = rows.filter { String(describing: $0[key] ?? "") == wanted }
+                    }
+                }
+                rows.sort { String(describing: $0["created_at"] ?? "") > String(describing: $1["created_at"] ?? "") }
+                return page(rows, query: query)
+            }
+            if method == "POST" {
+                return createGeneration(table: table, kind: kind, body: body)
+            }
+            return failure(405, "METHOD_NOT_ALLOWED", "不支持的请求方法")
+        }
+        guard parts.count >= 2, let id = Int(parts[1]) else {
+            return failure(404, "NOT_FOUND", "生成记录不存在")
+        }
+        var rows = tables[table] ?? []
+        guard let index = rows.firstIndex(where: { ($0["id"] as? Int) == id }) else {
+            return failure(404, "NOT_FOUND", "生成记录不存在")
+        }
+        if parts.count == 3, parts[2] == "query-status", method == "POST" {
+            return success(rows[index])
+        }
+        switch method {
+        case "GET": return success(rows[index])
+        case "DELETE":
+            rows[index]["deleted_at"] = timestamp()
+            tables[table] = rows
+            persist()
+            return success(["message": "删除成功"])
+        default: return failure(405, "METHOD_NOT_ALLOWED", "不支持的请求方法")
+        }
+    }
+
+    private func createGeneration(table: String, kind: String, body: [String: Any]) -> (Int, Data) {
+        let prompt = (body["prompt"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !prompt.isEmpty else { return failure(400, "BAD_REQUEST", "提示词为空") }
+        guard kind == "image" else {
+            return failure(501, "NO_CHANNEL", "iOS 版视频生成渠道尚未接入，可先用安卓版生成或导入已有视频")
+        }
+        guard let channel = channel(service: "image") else {
+            return failure(501, "NO_CHANNEL", "尚未配置图片生成渠道")
+        }
+        var values = body
+        values["prompt"] = prompt
+        let row = insert(values, into: table, defaults: ["status": "pending", "progress": 0])
+        guard let id = row["id"] as? Int else {
+            return failure(500, "STORE_WRITE_FAILED", "生成记录写入失败")
+        }
+        let task = createTask(resourceID: String(describing: body["drama_id"] ?? ""),
+                              kind: "image_generation", message: "正在生成图片")
+        let taskID = task["id"] as? String ?? ""
+        updateRow(table: table, id: id, patch: ["task_id": taskID, "status": "processing"])
+        var current = row
+        current["task_id"] = taskID
+        current["status"] = "processing"
+        Task { [weak self] in
+            guard let self else { return }
+            let outcome = await ModelProbe.generateImage(prompt: prompt, channel: channel)
+            switch outcome {
+            case .success(let payload):
+                self.updateRow(table: table, id: id, patch: [
+                    "status": "completed", "progress": 100,
+                    "image_url": payload["url"] ?? "",
+                    "url": payload["url"] ?? "",
+                    "local_path": payload["local_path"] ?? "",
+                    "completed_at": self.timestamp()
+                ])
+                self.updateTask(id: taskID, patch: ["status": "completed", "progress": 100])
+            case .failure(let message):
+                self.updateRow(table: table, id: id, patch: [
+                    "status": "failed", "error_msg": message, "completed_at": self.timestamp()
+                ])
+                self.updateTask(id: taskID, patch: ["status": "failed", "error": message])
+            }
+        }
+        return response(201, ["success": true, "data": current, "timestamp": timestamp()])
+    }
+
+    private func generationHistory(query: [URLQueryItem]) -> (Int, Data) {
+        var rows: [[String: Any]] = []
+        for (table, kind) in [("image_generations", "image"), ("video_generations", "video")] {
+            for row in (tables[table] ?? []) where row["deleted_at"] == nil {
+                var item = row
+                item["kind"] = kind
+                rows.append(item)
+            }
+        }
+        rows.sort { String(describing: $0["created_at"] ?? "") > String(describing: $1["created_at"] ?? "") }
+        return page(rows, query: query)
+    }
+
+    private func videoMerges(parts: [String], method: String, query: [URLQueryItem], body: [String: Any]) -> (Int, Data) {
+        if parts.count == 1 {
+            if method == "GET" {
+                let rows = (tables["video_merges"] ?? []).filter { $0["deleted_at"] == nil }
+                    .sorted { String(describing: $0["created_at"] ?? "") > String(describing: $1["created_at"] ?? "") }
+                return page(rows, query: query)
+            }
+            if method == "POST" {
+                let row = insert(body, into: "video_merges", defaults: ["status": "pending", "progress": 0])
+                return response(201, ["success": true, "data": row, "timestamp": timestamp()])
+            }
+            return failure(405, "METHOD_NOT_ALLOWED", "不支持的请求方法")
+        }
+        guard parts.count >= 2, let id = Int(parts[1]) else {
+            return failure(404, "NOT_FOUND", "合成记录不存在")
+        }
+        var rows = tables["video_merges"] ?? []
+        guard let index = rows.firstIndex(where: { ($0["id"] as? Int) == id }) else {
+            return failure(404, "NOT_FOUND", "合成记录不存在")
+        }
+        switch method {
+        case "GET": return success(rows[index])
+        case "DELETE":
+            rows[index]["deleted_at"] = timestamp()
+            tables["video_merges"] = rows
+            persist()
+            return success(["message": "删除成功"])
+        default: return failure(405, "METHOD_NOT_ALLOWED", "不支持的请求方法")
+        }
+    }
+
+    private func sceneModelMap(parts: [String], method: String, query: [URLQueryItem], body: [String: Any]) -> (Int, Data) {
+        var rows = tables["scene_model_map"] ?? []
+        if parts.count == 1 {
+            if method == "GET" {
+                return success(rows.filter { $0["deleted_at"] == nil })
+            }
+            if method == "POST" {
+                guard let key = body["key"] as? String, !key.isEmpty else {
+                    return failure(400, "BAD_REQUEST", "缺少场景键 key")
+                }
+                var row = body
+                row["id"] = (rows.compactMap { $0["id"] as? Int }.max() ?? 0) + 1
+                row["created_at"] = timestamp()
+                row["updated_at"] = timestamp()
+                rows.append(row)
+                tables["scene_model_map"] = rows
+                persist()
+                return response(201, ["success": true, "data": row, "timestamp": timestamp()])
+            }
+            return failure(405, "METHOD_NOT_ALLOWED", "不支持的请求方法")
+        }
+        let key = parts[1].removingPercentEncoding ?? parts[1]
+        guard let index = rows.firstIndex(where: { ($0["key"] as? String) == key && $0["deleted_at"] == nil }) else {
+            return failure(404, "NOT_FOUND", "场景路由不存在")
+        }
+        switch method {
+        case "GET": return success(rows[index])
+        case "PUT":
+            rows[index].merge(body) { _, new in new }
+            rows[index]["key"] = key
+            rows[index]["updated_at"] = timestamp()
+            tables["scene_model_map"] = rows
+            persist()
+            return success(rows[index])
+        case "DELETE":
+            rows[index]["deleted_at"] = timestamp()
+            tables["scene_model_map"] = rows
+            persist()
+            return success(["message": "删除成功"])
+        default: return failure(405, "METHOD_NOT_ALLOWED", "不支持的请求方法")
+        }
+    }
+
+    // MARK: - 本机素材
+
+    private func uploadFile(_ request: URLRequest, intoAssets: Bool) -> (Int, Data) {
+        guard let part = MultipartBody.firstFile(in: request) else {
+            return failure(400, "BAD_REQUEST", "请选择素材文件")
+        }
+        guard let saved = MediaFiles.save(filename: part.filename, data: part.data) else {
+            return failure(400, "BAD_REQUEST", "不支持此图片或视频格式")
+        }
+        let query = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems } ?? []
+        let dramaQuery = value("drama_id", query)
+        guard intoAssets else {
+            var payload = saved
+            payload["path"] = saved["local_path"] ?? ""
+            return success(payload)
+        }
+        var values: [String: Any] = [
+            "name": saved["filename"] ?? part.filename,
+            "type": saved["type"] ?? "image",
+            "url": saved["url"] ?? "",
+            "local_path": saved["local_path"] ?? "",
+            "file_size": saved["size"] ?? 0,
+            "mime_type": saved["mime_type"] ?? ""
+        ]
+        if let dramaID = Int(dramaQuery) { values["drama_id"] = dramaID }
+        let row = insert(values, into: "assets")
+        return response(201, ["success": true, "data": row, "timestamp": timestamp()])
+    }
+
+    private func assetsDownloadList(query: [URLQueryItem]) -> (Int, Data) {
+        let type = value("type", query)
+        let keyword = value("keyword", query).lowercased()
+        let rows = (tables["assets"] ?? []).filter { row in
+            guard row["deleted_at"] == nil else { return false }
+            if !type.isEmpty, type != "all", String(describing: row["type"] ?? "") != type { return false }
+            if !keyword.isEmpty, !String(describing: row["name"] ?? "").lowercased().contains(keyword) { return false }
+            return true
+        }
+        return success(rows)
+    }
+
+    private func assetsCollect(body: [String: Any]) -> (Int, Data) {
+        guard let items = body["items"] as? [[String: Any]], !items.isEmpty else {
+            return failure(400, "BAD_REQUEST", "items 为空")
+        }
+        let checkOnly = body["check_only"] as? Bool ?? false
+        var output: [[String: Any]] = []
+        for item in items {
+            let url = item["url"] as? String ?? ""
+            var result = item
+            result["exists"] = !url.isEmpty
+            if !checkOnly, !url.isEmpty {
+                var values: [String: Any] = [
+                    "name": item["name"] ?? url,
+                    "url": url,
+                    "type": item["type"] ?? "image",
+                    "source_type": "collect"
+                ]
+                if let dramaID = item["drama_id"] as? Int { values["drama_id"] = dramaID }
+                let row = insert(values, into: "assets")
+                result["asset_id"] = row["id"] ?? NSNull()
+            }
+            output.append(result)
+        }
+        return success(output)
     }
 }
