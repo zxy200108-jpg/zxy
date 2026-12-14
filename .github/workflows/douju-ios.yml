@@ -4,7 +4,7 @@ on:
     branches: [douju-ios-build]
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   build:
     runs-on: macos-15-intel
@@ -44,3 +44,15 @@ jobs:
           path: |
             DoujuIOS-unsigned.ipa
             xcodebuild.log
+      - name: Publish IPA to release
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tag=douju-ios-latest
+          notes="commit ${GITHUB_SHA} · 构建 ${GITHUB_RUN_NUMBER} · 未签名，需自行签名后安装"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$tag" DoujuIOS-unsigned.ipa --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$tag" DoujuIOS-unsigned.ipa --title "豆剧 iOS 未签名包（最新）" --notes "$notes" --repo "$GITHUB_REPOSITORY"
+          fi
