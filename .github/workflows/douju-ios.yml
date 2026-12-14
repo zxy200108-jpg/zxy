@@ -54,7 +54,6 @@ jobs:
           notes="iOS豆剧 1.0 · commit ${GITHUB_SHA} · 构建 ${GITHUB_RUN_NUMBER} · 未签名，需自行签名后安装"
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release edit "$tag" --title "iOS豆剧 1.0（未签名）" --notes "$notes" --repo "$GITHUB_REPOSITORY"
-            # 旧文件名不再保留，避免下载页出现两个包
             gh release delete-asset "$tag" DoujuIOS-unsigned.ipa --yes --repo "$GITHUB_REPOSITORY" || true
             gh release upload "$tag" iOS豆剧1.0.ipa --clobber --repo "$GITHUB_REPOSITORY"
           else
