@@ -49,6 +49,48 @@ enum ModelProbe {
         }
     }
 
+    enum ImageOutcome {
+        case success([String: Any])
+        case failure(String)
+    }
+
+    /// 图片生成走 OpenAI 兼容的 /v1/images/generations；返回 url 或落盘的 b64。
+    static func generateImage(prompt: String, channel: LocalAPIStore.TextChannel) async -> ImageOutcome {
+        guard let base = URL(string: channel.base), base.scheme == "https", base.host != nil,
+              base.user == nil, base.password == nil, base.query == nil, base.fragment == nil else {
+            return .failure("图片渠道地址无效，请使用 HTTPS 地址")
+        }
+        let versioned = base.path.isEmpty || base.path == "/" ? base.appendingPathComponent("v1") : base
+        var upstream = URLRequest(url: versioned.appendingPathComponent("images/generations"), timeoutInterval: 120)
+        upstream.httpMethod = "POST"
+        upstream.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if !channel.key.isEmpty { upstream.setValue("Bearer " + channel.key, forHTTPHeaderField: "Authorization") }
+        let body: [String: Any] = ["model": channel.model, "prompt": prompt, "n": 1, "response_format": "url"]
+        upstream.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        let session = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        do {
+            let (data, response) = try await session.data(for: upstream)
+            guard let code = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(code) else {
+                return .failure("图片服务拒绝了生成请求")
+            }
+            let envelope = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            guard let first = (envelope?["data"] as? [[String: Any]])?.first else {
+                return .failure("图片服务未返回结果")
+            }
+            if let url = first["url"] as? String, !url.isEmpty {
+                return .success(["url": url, "local_path": ""])
+            }
+            if let encoded = first["b64_json"] as? String, let image = Data(base64Encoded: encoded),
+               let saved = MediaFiles.save(filename: "generated.png", data: image) {
+                return .success(["url": saved["url"] ?? "", "local_path": saved["local_path"] ?? ""])
+            }
+            return .failure("图片服务返回的格式无法识别")
+        } catch {
+            return .failure("图片生成失败或超时")
+        }
+    }
+
     static func discover(_ request: URLRequest) async -> (Int, Data) {
         guard let body = try? LocalAPIStore.jsonBody(request) else {
             return failure(400, "BAD_REQUEST", "渠道配置格式无效")
