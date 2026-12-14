@@ -150,39 +150,56 @@ final class LocalAPIStore {
     }
 
     private func related(table: String, dramaID: Int, method: String, query: [URLQueryItem], body: [String: Any]) -> (Int, Data) {
-        guard let project = (tables["dramas"] ?? []).first(where: { ($0["id"] as? Int) == dramaID && $0["deleted_at"] == nil }) else {
+        guard (tables["dramas"] ?? []).contains(where: { ($0["id"] as? Int) == dramaID && $0["deleted_at"] == nil }) else {
             return failure(404, "NOT_FOUND", "项目不存在")
         }
         if method == "GET" {
             let rows = (tables[table] ?? []).filter { ($0["drama_id"] as? Int) == dramaID && $0["deleted_at"] == nil }
-            if table == "episodes" { return page(rows, query: query) }
+            if table == "episodes" {
+                return page(rows.sorted { ($0["episode_number"] as? Int ?? 0) < ($1["episode_number"] as? Int ?? 0) }, query: query)
+            }
             return success(rows)
         }
         guard method == "PUT", let incoming = body[table] as? [[String: Any]] else {
-            return method == "GET" ? success(project) : failure(400, "BAD_REQUEST", "缺少保存数据")
+            return failure(400, "BAD_REQUEST", "缺少保存数据")
+        }
+        if table == "episodes" {
+            let numbers = incoming.compactMap { $0["episode_number"] as? Int }
+            guard numbers.count == incoming.count, numbers.allSatisfy({ $0 > 0 }),
+                  Set(numbers).count == numbers.count else {
+                return failure(400, "BAD_REQUEST", "分集编号必须为不重复的正整数")
+            }
         }
         var keep: [[String: Any]] = []
         for item in incoming {
             var normalized = item
             normalized["drama_id"] = dramaID
-            if let itemID = item["id"] as? Int,
-               let old = (tables[table] ?? []).first(where: { ($0["id"] as? Int) == itemID }) {
+            let old = (tables[table] ?? []).first { row in
+                guard row["drama_id"] as? Int == dramaID else { return false }
+                // A resaved episode keeps its identity so its storyboards stay attached.
+                if table == "episodes" { return row["episode_number"] as? Int == item["episode_number"] as? Int }
+                return row["deleted_at"] == nil && row["id"] as? Int == item["id"] as? Int
+            }
+            if let old {
                 normalized = old.merging(normalized) { _, new in new }
+                normalized["id"] = old["id"]
+                normalized["created_at"] = old["created_at"]
+                normalized["updated_at"] = timestamp()
+                normalized.removeValue(forKey: "deleted_at")
                 keep.append(normalized)
             } else {
                 keep.append(insert(normalized, into: table))
             }
         }
         if table == "episodes" {
-            let keptNumbers = Set(keep.map { String(describing: $0["episode_number"] ?? "") })
+            let keptIDs = Set(keep.compactMap { $0["id"] as? Int })
             let oldRows = tables[table] ?? []
-            tables[table] = oldRows.map { old in
-                guard (old["drama_id"] as? Int) == dramaID,
-                      keptNumbers.contains(String(describing: old["episode_number"] ?? "")) == false else { return old }
+            tables[table] = oldRows.filter { !keptIDs.contains($0["id"] as? Int ?? 0) }.map { old in
+                guard (old["drama_id"] as? Int) == dramaID, old["deleted_at"] == nil else { return old }
                 var deleted = old
                 deleted["deleted_at"] = timestamp()
                 return deleted
-            }.filter { ($0["drama_id"] as? Int) != dramaID || $0["deleted_at"] != nil } + keep
+            } + keep
         } else {
             // Android's character save keeps existing rows that were not in the current editor payload.
             var merged = tables[table] ?? []
