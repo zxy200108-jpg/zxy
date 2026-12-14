@@ -45,7 +45,12 @@ final class LocalAPIStore {
         let method = request.httpMethod?.uppercased() ?? "GET"
         let parts = Array(segments.dropFirst(2))
         let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-        let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+        let body: [String: Any]
+        do {
+            body = try jsonBody(request)
+        } catch {
+            return failure(400, "BAD_REQUEST", "请求内容必须是有效的 JSON 对象")
+        }
 
         if parts.first == "dramas" {
             if parts.count == 1 { return dramas(method: method, query: query, body: body) }
@@ -87,6 +92,31 @@ final class LocalAPIStore {
         }
         NSLog("[Douju iOS API] unsupported %@ /%@", method, parts.joined(separator: "/"))
         return failure(501, "IOS_API_UNAVAILABLE", "此功能的 iOS 本地接口尚未接入")
+    }
+
+    private enum BodyError: Error { case invalid }
+
+    private func jsonBody(_ request: URLRequest) throws -> [String: Any] {
+        // WebKit can supply writes as an input stream instead of inline data.
+        let maxBytes = 8 * 1024 * 1024
+        var data = request.httpBody ?? Data()
+        if request.httpBody == nil, let stream = request.httpBodyStream {
+            stream.open()
+            defer { stream.close() }
+            var buffer = [UInt8](repeating: 0, count: 8192)
+            while true {
+                let count = stream.read(&buffer, maxLength: buffer.count)
+                if count == 0 { break }
+                guard count > 0, data.count + count <= maxBytes else { throw BodyError.invalid }
+                data.append(contentsOf: buffer.prefix(count))
+            }
+        }
+        if data.isEmpty { return [:] }
+        guard data.count <= maxBytes,
+              let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw BodyError.invalid
+        }
+        return object
     }
 
     private func dramas(method: String, query: [URLQueryItem], body: [String: Any]) -> (Int, Data) {
