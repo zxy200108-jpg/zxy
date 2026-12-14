@@ -49,7 +49,7 @@ enum VideoComposer {
             }
             try video.insertTimeRange(range, of: track, at: cursor)
             if let sourceAudio = try await source.loadTracks(withMediaType: .audio).first {
-                let intersection = CMTimeRangeGetIntersection(range, try await sourceAudio.load(.timeRange))
+                let intersection = CMTimeRangeGetIntersection(range, otherRange: try await sourceAudio.load(.timeRange))
                 if intersection.duration.isNumeric, CMTimeCompare(intersection.duration, .zero) > 0 {
                     let start = CMTimeAdd(cursor, CMTimeSubtract(intersection.start, range.start))
                     try audio.insertTimeRange(intersection, of: sourceAudio, at: start)
