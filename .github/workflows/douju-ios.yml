@@ -1,0 +1,37 @@
+name: Build Douju iOS
+on:
+  push:
+    branches: [douju-ios-build]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate Xcode project
+        working-directory: ios
+        run: |
+          command -v xcodegen >/dev/null || brew install xcodegen
+          xcodegen generate
+      - name: Build for iPhone
+        run: |
+          set -o pipefail
+          xcodebuild -project ios/DoujuIOS.xcodeproj -scheme DoujuIOS \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO build | tee xcodebuild.log
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p package/Payload
+          ditto build/Build/Products/Release-iphoneos/DoujuIOS.app package/Payload/DoujuIOS.app
+          cd package
+          zip -qry ../DoujuIOS-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Douju-iOS-build
+          path: |
+            DoujuIOS-unsigned.ipa
+            xcodebuild.log
