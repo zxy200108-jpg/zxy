@@ -39,6 +39,33 @@ struct LocalAPISmoke {
             throw CheckFailure(message: "重启后分集或分镜关联丢失")
         }
         print("项目、分集、分镜及重启后持久化检查通过")
+
+        // 本轮补入的接口：团队库、场景模型路由、生成记录、素材与任务。
+        _ = try request("GET", "/character-library")
+        _ = try request("POST", "/character-library", ["name": "团队角色"], expected: 201)
+        _ = try request("GET", "/scene-library")
+        _ = try request("POST", "/scene-model-map", ["key": "storyboard_image", "model": "mock"], expected: 201)
+        _ = try request("GET", "/scene-model-map/storyboard_image")
+        _ = try request("GET", "/images")
+        _ = try request("GET", "/videos")
+        _ = try request("GET", "/generation-history")
+        _ = try request("GET", "/video-merges")
+        _ = try request("GET", "/dramas/examples")
+        _ = try request("POST", "/assets", ["name": "素材", "type": "image", "url": "/static/uploads/a.png"], expected: 201)
+        _ = try request("GET", "/assets")
+
+        let record = store.createTask(resourceID: "1", kind: "story", message: "自检任务")
+        guard let recordID = record["id"] as? String else { throw CheckFailure(message: "任务未创建") }
+        let running = try request("GET", "/tasks/" + recordID) as? [String: Any]
+        guard running?["status"] as? String == "processing" else {
+            throw CheckFailure(message: "任务状态未写入")
+        }
+        store = LocalAPIStore(directory: directory)
+        let orphaned = try request("GET", "/tasks/" + recordID) as? [String: Any]
+        guard orphaned?["status"] as? String == "failed" else {
+            throw CheckFailure(message: "重启后未清理中断任务")
+        }
+        print("库表、场景路由、生成记录、素材与任务中断恢复检查通过")
     }
 
     struct CheckFailure: Error {

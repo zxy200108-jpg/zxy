@@ -36,7 +36,6 @@ private struct DoujuWebView: UIViewRepresentable {
 private final class DoujuSchemeHandler: NSObject, WKURLSchemeHandler {
     private let apiStore = LocalAPIStore()
     private var probes: [ObjectIdentifier: Task<Void, Never>] = [:]
-    private var storyTasks: [String: [String: Any]] = [:]
 
     func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
         guard let url = urlSchemeTask.request.url else {
@@ -44,11 +43,6 @@ private final class DoujuSchemeHandler: NSObject, WKURLSchemeHandler {
             return
         }
 
-        if urlSchemeTask.request.httpMethod == "GET", url.path.hasPrefix("/api/v1/tasks/"),
-           let task = storyTasks[url.lastPathComponent] {
-            sendJSON(urlSchemeTask, data: task)
-            return
-        }
         if urlSchemeTask.request.httpMethod == "POST", url.path == "/api/v1/generation/story" {
             handleStory(urlSchemeTask)
             return
@@ -68,6 +62,18 @@ private final class DoujuSchemeHandler: NSObject, WKURLSchemeHandler {
             let result = apiStore.handle(urlSchemeTask.request)
             NSLog("[Douju iOS API] %@ %@ -> %d", urlSchemeTask.request.httpMethod ?? "GET", url.path, result.0)
             finish(urlSchemeTask, status: result.0, body: result.1, mime: "application/json")
+            return
+        }
+
+        // Uploaded and generated media is served from Application Support, not the bundle.
+        if url.path.hasPrefix("/static/") {
+            let relative = String(url.path.dropFirst("/static/".count))
+            if let fileURL = MediaFiles.fileURL(forRelativePath: relative),
+               let data = try? Data(contentsOf: fileURL) {
+                finish(urlSchemeTask, status: 200, body: data, mime: Self.mimeType(for: fileURL.pathExtension))
+            } else {
+                finish(urlSchemeTask, status: 404, body: Data("media not found".utf8), mime: "text/plain")
+            }
             return
         }
 
@@ -116,17 +122,21 @@ private final class DoujuSchemeHandler: NSObject, WKURLSchemeHandler {
             sendJSON(task, error: "项目不存在", status: 404)
             return
         }
-        let id = UUID().uuidString
-        storyTasks[id] = ["id": id, "status": "processing", "progress": 10, "message": "正在生成剧本"]
-        sendJSON(task, data: ["task_id": id, "status": "pending"])
+        // Persist the task so /api/v1/tasks keeps answering after a relaunch.
+        let record = apiStore.createTask(resourceID: String(projectID), kind: "story", message: "正在生成剧本")
+        let taskID = record["id"] as? String ?? ""
+        sendJSON(task, data: ["task_id": taskID, "status": "pending"])
         Task { @MainActor [weak self] in
-            let (status, data) = await ModelProbe.generateStory(input, channel: channel)
             guard let self else { return }
+            let (status, data) = await ModelProbe.generateStory(input, channel: channel)
             let envelope = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
             let payload = envelope?["data"] as? [String: Any]
             guard status == 200, let episodes = payload?["episodes"] as? [[String: Any]] else {
                 let error = envelope?["error"] as? [String: Any]
-                self.storyTasks[id] = ["id": id, "status": "failed", "error": error?["message"] as? String ?? "剧本生成失败"]
+                self.apiStore.updateTask(id: taskID, patch: [
+                    "status": "failed",
+                    "error": error?["message"] as? String ?? "剧本生成失败"
+                ])
                 return
             }
             let rows = episodes.map { ["episode_number": $0["episode"]!, "title": $0["title"]!, "script_content": $0["content"]!] }
@@ -134,11 +144,13 @@ private final class DoujuSchemeHandler: NSObject, WKURLSchemeHandler {
             save.httpMethod = "PUT"
             save.httpBody = try? JSONSerialization.data(withJSONObject: ["episodes": rows])
             guard self.apiStore.handle(save).0 == 200 else {
-                self.storyTasks[id] = ["id": id, "status": "failed", "error": "生成成功，但保存分集失败"]
+                self.apiStore.updateTask(id: taskID, patch: ["status": "failed", "error": "生成成功，但保存分集失败"])
                 return
             }
-            self.storyTasks[id] = ["id": id, "status": "completed", "progress": 100,
-                                   "result": ["drama_id": projectID, "episode_count": rows.count]]
+            self.apiStore.updateTask(id: taskID, patch: [
+                "status": "completed", "progress": 100,
+                "result": ["drama_id": projectID, "episode_count": rows.count]
+            ])
         }
     }
 
@@ -181,4 +193,3 @@ private final class DoujuSchemeHandler: NSObject, WKURLSchemeHandler {
         }
     }
 }
-
