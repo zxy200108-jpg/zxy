@@ -1,13 +1,7 @@
 import Foundation
 
 enum ModelProbe {
-    static func generateStory(_ request: URLRequest, channel: LocalAPIStore.TextChannel?) async -> (Int, Data) {
-        guard let body = try? LocalAPIStore.jsonBody(request) else {
-            return failure(400, "BAD_REQUEST", "剧本请求格式无效")
-        }
-        guard (body["drama_id"] as? Int ?? 0) == 0 else {
-            return failure(501, "IOS_TASK_UNAVAILABLE", "请先生成剧本草稿，再手动保存到项目")
-        }
+    static func generateStory(_ body: [String: Any], channel: LocalAPIStore.TextChannel?) async -> (Int, Data) {
         let premise = (body["premise"] as? String ?? body["prompt"] as? String ?? body["text"] as? String ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let count = body["episode_count"] as? Int ?? 1

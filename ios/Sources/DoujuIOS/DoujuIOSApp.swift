@@ -36,6 +36,7 @@ private struct DoujuWebView: UIViewRepresentable {
 private final class DoujuSchemeHandler: NSObject, WKURLSchemeHandler {
     private let apiStore = LocalAPIStore()
     private var probes: [ObjectIdentifier: Task<Void, Never>] = [:]
+    private var storyTasks: [String: [String: Any]] = [:]
 
     func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
         guard let url = urlSchemeTask.request.url else {
@@ -43,17 +44,21 @@ private final class DoujuSchemeHandler: NSObject, WKURLSchemeHandler {
             return
         }
 
+        if urlSchemeTask.request.httpMethod == "GET", url.path.hasPrefix("/api/v1/tasks/"),
+           let task = storyTasks[url.lastPathComponent] {
+            sendJSON(urlSchemeTask, data: task)
+            return
+        }
+        if urlSchemeTask.request.httpMethod == "POST", url.path == "/api/v1/generation/story" {
+            handleStory(urlSchemeTask)
+            return
+        }
         if urlSchemeTask.request.httpMethod == "POST",
-           ["/api/v1/ai-configs/test", "/api/v1/ai-configs/fetch-models", "/api/v1/generation/story"].contains(url.path) {
+           ["/api/v1/ai-configs/test", "/api/v1/ai-configs/fetch-models"].contains(url.path) {
             let id = ObjectIdentifier(urlSchemeTask as AnyObject)
             let request = urlSchemeTask.request
             probes[id] = Task { @MainActor [weak self] in
-                let result: (Int, Data)
-                if url.path == "/api/v1/generation/story" {
-                    result = await ModelProbe.generateStory(request, channel: self?.apiStore.textChannel())
-                } else {
-                    result = await ModelProbe.discover(request)
-                }
+                let result = await ModelProbe.discover(request)
                 guard let self, self.probes.removeValue(forKey: id) != nil, !Task.isCancelled else { return }
                 self.finish(urlSchemeTask, status: result.0, body: result.1, mime: "application/json")
             }
@@ -88,6 +93,60 @@ private final class DoujuSchemeHandler: NSObject, WKURLSchemeHandler {
 
     func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {
         probes.removeValue(forKey: ObjectIdentifier(urlSchemeTask as AnyObject))?.cancel()
+    }
+
+    private func handleStory(_ task: WKURLSchemeTask) {
+        guard let input = try? LocalAPIStore.jsonBody(task.request) else {
+            sendJSON(task, error: "剧本请求格式无效", status: 400)
+            return
+        }
+        let channel = apiStore.textChannel()
+        let projectID = input["drama_id"] as? Int ?? 0
+        guard projectID > 0 else {
+            let id = ObjectIdentifier(task as AnyObject)
+            probes[id] = Task { @MainActor [weak self] in
+                let result = await ModelProbe.generateStory(input, channel: channel)
+                guard let self, self.probes.removeValue(forKey: id) != nil, !Task.isCancelled else { return }
+                self.finish(task, status: result.0, body: result.1, mime: "application/json")
+            }
+            return
+        }
+        let project = URL(string: "douju://app/api/v1/dramas/\(projectID)")!
+        guard apiStore.handle(URLRequest(url: project)).0 == 200 else {
+            sendJSON(task, error: "项目不存在", status: 404)
+            return
+        }
+        let id = UUID().uuidString
+        storyTasks[id] = ["id": id, "status": "processing", "progress": 10, "message": "正在生成剧本"]
+        sendJSON(task, data: ["task_id": id, "status": "pending"])
+        Task { @MainActor [weak self] in
+            let (status, data) = await ModelProbe.generateStory(input, channel: channel)
+            guard let self else { return }
+            let envelope = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            let payload = envelope?["data"] as? [String: Any]
+            guard status == 200, let episodes = payload?["episodes"] as? [[String: Any]] else {
+                let error = envelope?["error"] as? [String: Any]
+                self.storyTasks[id] = ["id": id, "status": "failed", "error": error?["message"] as? String ?? "剧本生成失败"]
+                return
+            }
+            let rows = episodes.map { ["episode_number": $0["episode"]!, "title": $0["title"]!, "script_content": $0["content"]!] }
+            var save = URLRequest(url: project.appendingPathComponent("episodes"))
+            save.httpMethod = "PUT"
+            save.httpBody = try? JSONSerialization.data(withJSONObject: ["episodes": rows])
+            guard self.apiStore.handle(save).0 == 200 else {
+                self.storyTasks[id] = ["id": id, "status": "failed", "error": "生成成功，但保存分集失败"]
+                return
+            }
+            self.storyTasks[id] = ["id": id, "status": "completed", "progress": 100,
+                                   "result": ["drama_id": projectID, "episode_count": rows.count]]
+        }
+    }
+
+    private func sendJSON(_ task: WKURLSchemeTask, data: Any = NSNull(), error: String? = nil, status: Int = 200) {
+        var payload: [String: Any] = ["success": error == nil, "timestamp": ISO8601DateFormatter().string(from: Date())]
+        if let error { payload["error"] = ["code": "STORY_REQUEST_FAILED", "message": error] }
+        else { payload["data"] = data }
+        finish(task, status: status, body: (try? JSONSerialization.data(withJSONObject: payload)) ?? Data(), mime: "application/json")
     }
 
     private func finish(_ task: WKURLSchemeTask, status: Int, body: Data, mime: String) {
