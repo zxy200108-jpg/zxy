@@ -1,4 +1,5 @@
 import Foundation
+import Security
 
 /// File-backed data store for the iOS edition. It keeps core project edits available offline.
 final class LocalAPIStore {
@@ -80,6 +81,21 @@ final class LocalAPIStore {
             }
         }
         if parts.first == "settings" { return settings(tail: Array(parts.dropFirst()), method: method, body: body) }
+        if parts.first == "ai-configs" {
+            if parts == ["ai-configs", "vendor-lock"], method == "GET" {
+                return success(["enabled": false, "config_file": ""])
+            }
+            if parts.count == 1, method == "GET" {
+                let service = value("service_type", query)
+                let rows = (tables["ai-configs"] ?? []).filter {
+                    $0["deleted_at"] == nil && (service.isEmpty || $0["service_type"] as? String == service)
+                }
+                return success(rows)
+            }
+            if parts.count == 1 && method == "POST" || parts.count == 2 && Int(parts[1]) != nil {
+                return aiConfig(tail: Array(parts.dropFirst()), method: method, query: query, body: body)
+            }
+        }
         if parts.count == 3, parts[0] == "episodes", let id = Int(parts[1]),
            parts[2] == "storyboards", method == "GET" {
             guard (tables["episodes"] ?? []).contains(where: { $0["id"] as? Int == id && $0["deleted_at"] == nil }) else {
@@ -245,6 +261,46 @@ final class LocalAPIStore {
         }
         persist()
         return success(["message": "保存成功"])
+    }
+
+    private func aiConfig(tail: [String], method: String, query: [URLQueryItem], body: [String: Any]) -> (Int, Data) {
+        let id = tail.first.flatMap { Int($0) } ??
+            ((tables["ai-configs"] ?? []).compactMap { $0["id"] as? Int }.max() ?? 0) + 1
+        if !tail.isEmpty, !(tables["ai-configs"] ?? []).contains(where: {
+            $0["id"] as? Int == id && $0["deleted_at"] == nil
+        }) { return failure(404, "NOT_FOUND", "配置不存在") }
+        let allowed = Set(["name", "provider", "service_type", "api_protocol", "base_url", "model",
+                           "default_model", "endpoint", "query_endpoint", "is_default", "is_active", "priority"])
+        var values = body.filter { allowed.contains($0.key) }
+        if method == "POST" { values["service_type"] = values["service_type"] ?? "text" }
+        if ["POST", "PUT", "DELETE"].contains(method) {
+            let key = method == "DELETE" ? "" : body["api_key"] as? String
+            if let key, !Self.storeChannelKey(key, id: id) {
+                return failure(500, "KEYCHAIN_WRITE_FAILED", "无法保存或清除渠道密钥")
+            }
+            if let key, method != "DELETE" { values["has_api_key"] = !key.isEmpty }
+        }
+        return entities(table: "ai-configs", tail: tail, method: method, query: query, body: values)
+    }
+
+    /// Keep provider secrets out of the JSON store and browser responses.
+    private static func storeChannelKey(_ key: String, id: Int) -> Bool {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "com.douju.ios.ai-configs",
+            kSecAttrAccount as String: String(id)
+        ]
+        if key.isEmpty {
+            let status = SecItemDelete(query as CFDictionary)
+            return status == errSecSuccess || status == errSecItemNotFound
+        }
+        let data = Data(key.utf8)
+        let status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if status != errSecItemNotFound { return status == errSecSuccess }
+        var item = query
+        item[kSecValueData as String] = data
+        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
     }
 
     private func entities(table: String, tail: [String], method: String, query: [URLQueryItem], body: [String: Any]) -> (Int, Data) {
