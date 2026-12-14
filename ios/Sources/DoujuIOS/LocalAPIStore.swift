@@ -48,7 +48,7 @@ final class LocalAPIStore {
         let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         let body: [String: Any]
         do {
-            body = try jsonBody(request)
+            body = try Self.jsonBody(request)
         } catch {
             return failure(400, "BAD_REQUEST", "请求内容必须是有效的 JSON 对象")
         }
@@ -112,7 +112,7 @@ final class LocalAPIStore {
 
     private enum BodyError: Error { case invalid }
 
-    private func jsonBody(_ request: URLRequest) throws -> [String: Any] {
+    static func jsonBody(_ request: URLRequest) throws -> [String: Any] {
         // WebKit can supply writes as an input stream instead of inline data.
         let maxBytes = 8 * 1024 * 1024
         var data = request.httpBody ?? Data()

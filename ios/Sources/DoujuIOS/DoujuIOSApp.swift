@@ -35,6 +35,7 @@ private struct DoujuWebView: UIViewRepresentable {
 
 private final class DoujuSchemeHandler: NSObject, WKURLSchemeHandler {
     private let apiStore = LocalAPIStore()
+    private var probes: [ObjectIdentifier: Task<Void, Never>] = [:]
 
     func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
         guard let url = urlSchemeTask.request.url else {
@@ -42,6 +43,17 @@ private final class DoujuSchemeHandler: NSObject, WKURLSchemeHandler {
             return
         }
 
+        if urlSchemeTask.request.httpMethod == "POST",
+           ["/api/v1/ai-configs/test", "/api/v1/ai-configs/fetch-models"].contains(url.path) {
+            let id = ObjectIdentifier(urlSchemeTask as AnyObject)
+            let request = urlSchemeTask.request
+            probes[id] = Task { @MainActor [weak self] in
+                let (status, body) = await ModelProbe.discover(request)
+                guard let self, self.probes.removeValue(forKey: id) != nil, !Task.isCancelled else { return }
+                self.finish(urlSchemeTask, status: status, body: body, mime: "application/json")
+            }
+            return
+        }
         if url.path.hasPrefix("/api/") {
             let result = apiStore.handle(urlSchemeTask.request)
             NSLog("[Douju iOS API] %@ %@ -> %d", urlSchemeTask.request.httpMethod ?? "GET", url.path, result.0)
@@ -69,7 +81,9 @@ private final class DoujuSchemeHandler: NSObject, WKURLSchemeHandler {
         finish(urlSchemeTask, status: 200, body: data, mime: Self.mimeType(for: fileURL.pathExtension))
     }
 
-    func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {}
+    func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {
+        probes.removeValue(forKey: ObjectIdentifier(urlSchemeTask as AnyObject))?.cancel()
+    }
 
     private func finish(_ task: WKURLSchemeTask, status: Int, body: Data, mime: String) {
         let response = HTTPURLResponse(
