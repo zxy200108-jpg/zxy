@@ -16,7 +16,7 @@ enum VideoComposer {
         }
     }
 
-    static func compose(_ clips: [URL], output: URL) async throws {
+    static func compose(_ clips: [URL], narration: URL? = nil, output: URL) async throws {
         guard !clips.isEmpty else { throw CompositionError.empty }
         let composition = AVMutableComposition()
         guard let video = composition.addMutableTrack(withMediaType: .video,
@@ -57,10 +57,35 @@ enum VideoComposer {
             }
             cursor = CMTimeAdd(cursor, range.duration)
         }
+        var audioMix: AVMutableAudioMix?
+        if let narration {
+            let source = AVURLAsset(url: narration)
+            guard let sourceTrack = try await source.loadTracks(withMediaType: .audio).first,
+                  let voiceTrack = composition.addMutableTrack(withMediaType: .audio,
+                                                               preferredTrackID: kCMPersistentTrackID_Invalid) else {
+                throw CompositionError.exportFailed
+            }
+            let range = try await sourceTrack.load(.timeRange)
+            // Keep the picture duration fixed and lower clip audio under the narration.
+            let duration = CMTimeMinimum(range.duration, cursor)
+            guard duration.isNumeric, CMTimeCompare(duration, .zero) > 0 else {
+                throw CompositionError.exportFailed
+            }
+            try voiceTrack.insertTimeRange(CMTimeRange(start: range.start, duration: duration), of: sourceTrack, at: .zero)
+            let clipVolume = AVMutableAudioMixInputParameters(track: audio)
+            clipVolume.setVolume(0.25, at: .zero)
+            clipVolume.setVolume(1, at: duration)
+            let voiceVolume = AVMutableAudioMixInputParameters(track: voiceTrack)
+            voiceVolume.setVolume(1, at: .zero)
+            let mix = AVMutableAudioMix()
+            mix.inputParameters = [clipVolume, voiceVolume]
+            audioMix = mix
+        }
         guard let export = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetHighestQuality),
               export.supportedFileTypes.contains(.mp4) else { throw CompositionError.exportFailed }
         export.outputURL = output
         export.outputFileType = .mp4
+        export.audioMix = audioMix
         export.shouldOptimizeForNetworkUse = true
         try await withTaskCancellationHandler {
             try Task.checkCancellation()

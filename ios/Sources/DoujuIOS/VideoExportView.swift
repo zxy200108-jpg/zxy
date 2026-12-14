@@ -5,6 +5,8 @@ struct VideoExportView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var clips: [URL] = []
     @State private var showsFiles = false
+    @State private var narration: URL?
+    @State private var showsNarration = false
     @State private var output: URL?
     @State private var pending: Task<Void, Never>?
     @State private var error: String?
@@ -23,6 +25,17 @@ struct VideoExportView: View {
                     }
                     Button("选择视频") { showsFiles = true }
                         .disabled(pending != nil)
+                }
+                Section("旁白") {
+                    Button(narration?.lastPathComponent ?? "选择旁白音频") { showsNarration = true }
+                        .disabled(pending != nil)
+                    if narration != nil {
+                        Button("移除旁白") {
+                            narration = nil
+                            output = nil
+                        }
+                        .disabled(pending != nil)
+                    }
                 }
                 if let error { Text(error).foregroundStyle(.red) }
                 if pending != nil {
@@ -51,20 +64,31 @@ struct VideoExportView: View {
                 }
             }
         }
+        .fileImporter(isPresented: $showsNarration, allowedContentTypes: [.audio]) { result in
+            switch result {
+            case .success(let url):
+                narration = url
+                output = nil
+                error = nil
+            case .failure(let failure):
+                error = failure.localizedDescription
+            }
+        }
     }
 
     private func export() {
         let inputs = clips
+        let voice = narration
         let target = FileManager.default.temporaryDirectory.appendingPathComponent("豆剧-\(UUID().uuidString).mp4")
         error = nil
         pending = Task { @MainActor in
-            let scoped = inputs.filter { $0.startAccessingSecurityScopedResource() }
+            let scoped = (inputs + [voice].compactMap { $0 }).filter { $0.startAccessingSecurityScopedResource() }
             defer {
                 scoped.forEach { $0.stopAccessingSecurityScopedResource() }
                 pending = nil
             }
             do {
-                try await VideoComposer.compose(inputs, output: target)
+                try await VideoComposer.compose(inputs, narration: voice, output: target)
                 try Task.checkCancellation()
                 output = target
             } catch {
