@@ -1,0 +1,1 @@
+import{ag as e}from"./index-BkYihpVS.js";const a={get(t){return e.get(`/tasks/${t}`)},cancel(t,r){return e.post(`/tasks/${t}/cancel`,r||{})},listByResource(t){return e.get("/tasks",{params:{resource_id:String(t)}})}};export{a as taskAPI};

@@ -1,0 +1,1 @@
+import{ag as e}from"./index-BkYihpVS.js";const r={queryStatus(t){return e.post(`/videos/${t}/query-status`)},list(t){return e.get("/videos",{params:t||{}})},create(t){return e.post("/videos",t)}};export{r as v};

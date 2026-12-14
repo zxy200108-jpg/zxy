@@ -1,0 +1,26 @@
+name: DoujuIOS
+options:
+  bundleIdPrefix: com.douju
+  deploymentTarget:
+    iOS: "16.0"
+settings:
+  base:
+    SWIFT_VERSION: 5.0
+    TARGETED_DEVICE_FAMILY: "1,2"
+    PRODUCT_BUNDLE_IDENTIFIER: com.douju.ios
+    INFOPLIST_KEY_CFBundleDisplayName: 豆剧
+    INFOPLIST_KEY_UILaunchScreen_Generation: YES
+    GENERATE_INFOPLIST_FILE: YES
+targets:
+  DoujuIOS:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources/DoujuIOS
+      - path: prompt-defaults.json
+        buildPhase: resources
+      - path: Web
+        buildPhase: resources
+        type: folder
+    scheme:
+      testTargets: []

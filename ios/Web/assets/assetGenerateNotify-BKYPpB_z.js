@@ -1,0 +1,1 @@
+import{E as o}from"./index-BkYihpVS.js";function i(e){const t=e==null?void 0:e.reference_mode,n=e==null?void 0:e.reference_note;t==="text_fallback"&&n?o.warning(n):t==="reference"&&n&&o.info(n)}export{i as notifyAssetGenerateSubmit};

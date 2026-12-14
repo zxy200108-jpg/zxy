@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="de-brand" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2DD4BF"/>
+      <stop offset="100%" stop-color="#38BDF8"/>
+    </linearGradient>
+    <linearGradient id="de-tile" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#10161F"/>
+      <stop offset="100%" stop-color="#1A2233"/>
+    </linearGradient>
+  </defs>
+  <!-- 底板 -->
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#de-tile)"/>
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="none" stroke="url(#de-brand)" stroke-opacity="0.55" stroke-width="1.5"/>
+  <!-- 涡轮弧（引擎感） -->
+  <circle cx="32" cy="32" r="19" fill="none" stroke="url(#de-brand)" stroke-width="3.2"
+          stroke-linecap="round" stroke-dasharray="44 14 20 14" transform="rotate(-45 32 32)"/>
+  <!-- 播放键 -->
+  <path d="M27 24.2c0-1.7 1.9-2.8 3.4-1.9l11.6 6.8c1.5.9 1.5 3 0 3.9L30.4 39.7c-1.5.9-3.4-.2-3.4-1.9V24.2z" fill="url(#de-brand)"/>
+</svg>

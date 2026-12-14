@@ -1,0 +1,41 @@
+workflows:
+  douju-ios-unsigned:
+    name: Douju iOS unsigned build
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    environment:
+      xcode: latest
+      vars:
+        XCODE_PROJECT: ios/DoujuIOS.xcodeproj
+        XCODE_SCHEME: DoujuIOS
+    scripts:
+      - name: Generate Xcode project
+        script: |
+          command -v xcodegen >/dev/null || brew install xcodegen
+          cd "$CM_BUILD_DIR/ios"
+          xcodegen generate
+      - name: Build unsigned iOS app
+        script: |
+          set -euo pipefail
+          xcodebuild -project "$CM_BUILD_DIR/$XCODE_PROJECT" \
+            -scheme "$XCODE_SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$CM_BUILD_DIR/build" \
+            CODE_SIGN_IDENTITY='' CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO \
+            build
+      - name: Package unsigned IPA for the later self-signer
+        script: |
+          set -euo pipefail
+          APP="$CM_BUILD_DIR/build/Build/Products/Release-iphoneos/DoujuIOS.app"
+          test -d "$APP"
+          mkdir -p "$CM_BUILD_DIR/build/Payload"
+          ditto "$APP" "$CM_BUILD_DIR/build/Payload/DoujuIOS.app"
+          cd "$CM_BUILD_DIR/build"
+          /usr/bin/zip -qry "$CM_BUILD_DIR/DoujuIOS-unsigned.ipa" Payload
+    artifacts:
+      - DoujuIOS-unsigned.ipa
+      - build/Build/Products/Release-iphoneos/*.app
+      - build/Logs/Build/*.xcactivitylog
+

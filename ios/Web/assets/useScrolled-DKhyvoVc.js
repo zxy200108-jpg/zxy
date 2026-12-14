@@ -1,0 +1,1 @@
+import{o as r,K as s,r as t}from"./index-BkYihpVS.js";function a(n=4){const o=t(!1),e=()=>{o.value=window.scrollY>n};return r(()=>{e(),window.addEventListener("scroll",e,{passive:!0})}),s(()=>window.removeEventListener("scroll",e)),o}export{a as u};
