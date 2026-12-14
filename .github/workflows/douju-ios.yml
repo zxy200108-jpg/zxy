@@ -33,16 +33,17 @@ jobs:
           test -f "$app/prompt-defaults.json"
           lipo "$app/DoujuIOS" -verify_arch arm64
           /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist" | grep -Fx com.douju.ios
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist" | grep -Fx 1.0
           mkdir -p package/Payload
           ditto "$app" package/Payload/DoujuIOS.app
           cd package
-          zip -qry ../DoujuIOS-unsigned.ipa Payload
+          zip -qry ../iOS豆剧1.0.ipa Payload
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: Douju-iOS-build
           path: |
-            DoujuIOS-unsigned.ipa
+            iOS豆剧1.0.ipa
             xcodebuild.log
       - name: Publish IPA to release
         if: success()
@@ -50,9 +51,12 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           tag=douju-ios-latest
-          notes="commit ${GITHUB_SHA} · 构建 ${GITHUB_RUN_NUMBER} · 未签名，需自行签名后安装"
+          notes="iOS豆剧 1.0 · commit ${GITHUB_SHA} · 构建 ${GITHUB_RUN_NUMBER} · 未签名，需自行签名后安装"
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$tag" DoujuIOS-unsigned.ipa --clobber --repo "$GITHUB_REPOSITORY"
+            gh release edit "$tag" --title "iOS豆剧 1.0（未签名）" --notes "$notes" --repo "$GITHUB_REPOSITORY"
+            # 旧文件名不再保留，避免下载页出现两个包
+            gh release delete-asset "$tag" DoujuIOS-unsigned.ipa --yes --repo "$GITHUB_REPOSITORY" || true
+            gh release upload "$tag" iOS豆剧1.0.ipa --clobber --repo "$GITHUB_REPOSITORY"
           else
-            gh release create "$tag" DoujuIOS-unsigned.ipa --title "豆剧 iOS 未签名包（最新）" --notes "$notes" --repo "$GITHUB_REPOSITORY"
+            gh release create "$tag" iOS豆剧1.0.ipa --title "iOS豆剧 1.0（未签名）" --notes "$notes" --repo "$GITHUB_REPOSITORY"
           fi

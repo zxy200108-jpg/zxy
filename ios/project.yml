@@ -8,7 +8,9 @@ settings:
     SWIFT_VERSION: 5.0
     TARGETED_DEVICE_FAMILY: "1,2"
     PRODUCT_BUNDLE_IDENTIFIER: com.douju.ios
-    INFOPLIST_KEY_CFBundleDisplayName: 豆剧
+    INFOPLIST_KEY_CFBundleDisplayName: iOS豆剧
+    INFOPLIST_KEY_CFBundleShortVersionString: "1.0"
+    INFOPLIST_KEY_CFBundleVersion: "1"
     INFOPLIST_KEY_UILaunchScreen_Generation: YES
     GENERATE_INFOPLIST_FILE: YES
 targets:
