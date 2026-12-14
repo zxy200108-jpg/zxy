@@ -6,8 +6,8 @@ final class LocalAPIStore {
     private let fileURL: URL
     private var tables: [String: [[String: Any]]]
 
-    init() {
-        let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    init(directory: URL? = nil) {
+        let root = directory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         fileURL = root.appendingPathComponent("douju-store.json")
         tables = (try? Data(contentsOf: fileURL))

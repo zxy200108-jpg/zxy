@@ -11,6 +11,10 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+      - name: Verify local project persistence
+        run: |
+          swiftc ios/Sources/DoujuIOS/LocalAPIStore.swift ios/Checks/LocalAPISmoke.swift -o /tmp/douju-local-api-smoke
+          /tmp/douju-local-api-smoke
       - name: Generate Xcode project
         working-directory: ios
         run: |
