@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 enum ModelProbe {
     static func generateStory(_ body: [String: Any], channel: LocalAPIStore.TextChannel?) async -> (Int, Data) {
@@ -34,7 +35,7 @@ enum ModelProbe {
                   let choices = object["choices"] as? [[String: Any]],
                   let message = choices.first?["message"] as? [String: Any],
                   let text = message["content"] as? String,
-                  let episodes = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [[String: Any]],
+                  let episodes = try JSONSerialization.jsonObject(with: Data(cleanJSON(text).utf8)) as? [[String: Any]],
                   episodes.count == count else { return failure(502, "INVALID_STORY", "模型没有返回完整的剧本数组") }
             for (index, episode) in episodes.enumerated() {
                 guard episode["episode"] as? Int == index + 1,
@@ -55,7 +56,7 @@ enum ModelProbe {
     }
 
     /// 图片生成走 OpenAI 兼容的 /v1/images/generations；返回 url 或落盘的 b64。
-    static func generateImage(prompt: String, channel: LocalAPIStore.TextChannel) async -> ImageOutcome {
+    static func generateImage(prompt: String, channel: LocalAPIStore.TextChannel, ratio: String = "") async -> ImageOutcome {
         guard let base = URL(string: channel.base), base.scheme == "https", base.host != nil,
               base.user == nil, base.password == nil, base.query == nil, base.fragment == nil else {
             return .failure("图片渠道地址无效，请使用 HTTPS 地址")
@@ -65,7 +66,10 @@ enum ModelProbe {
         upstream.httpMethod = "POST"
         upstream.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if !channel.key.isEmpty { upstream.setValue("Bearer " + channel.key, forHTTPHeaderField: "Authorization") }
-        let body: [String: Any] = ["model": channel.model, "prompt": prompt, "n": 1, "response_format": "url"]
+        var body: [String: Any] = ["model": channel.model, "prompt": prompt, "n": 1, "response_format": "url"]
+        if let size = ["16:9":"1536x864", "9:16":"864x1536", "1:1":"1024x1024", "4:3":"1280x960", "3:4":"960x1280"][ratio] {
+            body["size"] = size
+        }
         upstream.httpBody = try? JSONSerialization.data(withJSONObject: body)
         let session = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
@@ -79,7 +83,12 @@ enum ModelProbe {
                 return .failure("图片服务未返回结果")
             }
             if let url = first["url"] as? String, !url.isEmpty {
-                return .success(["url": url, "local_path": ""])
+                guard let remote = URL(string:url), remote.scheme == "https", remote.user == nil else { return .failure("无效的图片地址") }
+                let (bytes, download) = try await URLSession.shared.data(from: remote)
+                guard let http = download as? HTTPURLResponse, http.statusCode == 200, http.url?.scheme == "https",
+                      let ext = ["image/png":"png","image/jpeg":"jpg","image/webp":"webp"][http.mimeType ?? ""],
+                      let saved = MediaFiles.save(filename:"image."+ext, data:bytes) else { return .failure("生成图片未保存到本机") }
+                return .success(saved)
             }
             if let encoded = first["b64_json"] as? String, let image = Data(base64Encoded: encoded),
                let saved = MediaFiles.save(filename: "generated.png", data: image) {
@@ -102,35 +111,111 @@ enum ModelProbe {
               url.user == nil, url.password == nil, url.query == nil, url.fragment == nil else {
             return failure(400, "BAD_REQUEST", "请输入有效的 HTTPS 模型服务地址")
         }
-        let endpoint = url.lastPathComponent == "models" ? url :
-            (url.path.isEmpty || url.path == "/" ? url.appendingPathComponent("v1") : url).appendingPathComponent("models")
-        var upstream = URLRequest(url: endpoint, timeoutInterval: 20)
-        if let key = config["api_key"] as? String ?? config["key"] as? String, !key.isEmpty {
-            upstream.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
+        let platformRoute = request.url?.path == "/api/v1/platform-tools"
+        let action = platformRoute ? body["action"] as? String ?? "" : "discover"
+        let protocolName = config["protocol"] as? String ?? "chat"
+        let key = config["api_key"] as? String ?? config["key"] as? String ?? ""
+        var path = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        if path.hasSuffix("/models") { path = String(path.dropLast(7)) }
+        else if path == "models" { path = "" }
+        if path.isEmpty { path = protocolName == "gemini" ? "v1beta" : protocolName == "h3" ? "api/h3" : "v1" }
+        if action == "discover", protocolName == "h3", path == "api/h3" { path = "api/open/v1" }
+        var endpointPath = "models"
+        var payload: [String: Any]?
+        let kind = body["kind"] as? String ?? ""
+        if action == "probe" {
+            guard let model = body["id"] as? String, !model.isEmpty else {
+                return failure(400, "MODEL_REQUIRED", "请填写模型 ID")
+            }
+            if kind == "text" {
+                let message = [["role": "user", "content": "Reply OK."]]
+                switch protocolName {
+                case "responses":
+                    endpointPath = "responses"; payload = ["model": model, "input": message]
+                case "anthropic":
+                    endpointPath = "messages"; payload = ["model": model, "messages": message, "max_tokens": 64]
+                case "gemini":
+                    endpointPath = "models/" + model + ":generateContent"
+                    payload = ["contents": [["parts": [["text": "Reply OK."]]]]]
+                default:
+                    endpointPath = "chat/completions"; payload = ["model": model, "messages": message]
+                }
+            } else if kind == "image", protocolName != "h3" {
+                endpointPath = "images/generations"; payload = ["model": model, "prompt": "A blue circle", "n": 1]
+            } else if kind == "video", protocolName == "h3" {
+                guard !model.lowercased().contains("frames") else {
+                    return failure(400, "REFERENCE_REQUIRED", "首尾帧模型需要参考图，请在分镜页测试")
+                }
+                endpointPath = "v2/video_generation"
+                payload = ["model": model, "content": [["type": "text", "text": "A still landscape"]]]
+            } else if kind == "video" {
+                endpointPath = "videos"; payload = ["model": model, "prompt": "A still landscape"]
+            } else if kind == "audio" {
+                endpointPath = "audio/speech"; payload = ["model": model, "input": "Hello", "voice": "alloy"]
+            } else { return failure(400, "BAD_REQUEST", "请先选择模型用途") }
+        } else if action != "discover" { return failure(400, "BAD_REQUEST", "未知操作") }
+        var parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        parts?.path = "/" + path + "/" + endpointPath
+        guard let endpoint = parts?.url else { return failure(400, "BAD_REQUEST", "接口地址无效") }
+        var upstream = URLRequest(url: endpoint, timeoutInterval: action == "probe" ? 180 : 25)
+        if protocolName == "anthropic" {
+            upstream.setValue(key, forHTTPHeaderField: "x-api-key")
+            upstream.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
+        } else if protocolName == "gemini" {
+            upstream.setValue(key, forHTTPHeaderField: "x-goog-api-key")
+        } else if !key.isEmpty { upstream.setValue("Bearer " + key, forHTTPHeaderField: "Authorization") }
+        if let payload {
+            upstream.httpMethod = "POST"
+            upstream.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            upstream.httpBody = try? JSONSerialization.data(withJSONObject: payload)
         }
-        // Do not forward credentials when a provider redirects to a different address.
         let session = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
         do {
-            let (data, response) = try await session.data(for: upstream)
-            guard let response = response as? HTTPURLResponse else {
-                return failure(502, "CONNECTION_FAILED", "模型服务未返回 HTTP 响应")
-            }
+            let (data, raw) = try await session.data(for: upstream)
+            guard let response = raw as? HTTPURLResponse else { return failure(502, "CONNECTION_FAILED", "模型服务未返回 HTTP 响应") }
             guard (200..<300).contains(response.statusCode) else {
                 return failure(502, "CONNECTION_FAILED", "模型服务返回 HTTP \(response.statusCode)")
             }
-            guard let envelope = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let models = envelope["data"] as? [[String: Any]] else {
+            if kind == "audio", action == "probe", response.mimeType?.hasPrefix("audio/") == true, !data.isEmpty {
+                return encode(200, ["success": true, "data": "语音接口返回了音频"])
+            }
+            let json = try JSONSerialization.jsonObject(with: data)
+            let envelope = json as? [String: Any] ?? [:]
+            if action == "probe" {
+                let first = (envelope["data"] as? [[String: Any]])?.first ?? [:]
+                let choice = (envelope["choices"] as? [[String: Any]])?.first
+                let message = choice?["message"] as? [String: Any]
+                let task = envelope["task_id"] ?? envelope["id"]
+                if kind == "text", message?["content"] != nil || envelope["output"] != nil || envelope["content"] != nil || envelope["candidates"] != nil {
+                    return encode(200, ["success": true, "data": "文本生成通过"])
+                }
+                if kind == "image", first["url"] != nil || first["b64_json"] != nil {
+                    return encode(200, ["success": true, "data": "生成图片通过"])
+                }
+                if kind == "video", let task {
+                    return encode(200, ["success": true, "data": "视频任务已提交 \(task)，尚未验证成片"])
+                }
+                return failure(502, "PROBE_FAILED", "模型服务未返回对应的生成结果")
+            }
+            let nested = envelope["data"] as? [String: Any]
+            guard let models = envelope["models"] as? [Any] ?? nested?["models"] as? [Any] ?? envelope["data"] as? [Any] ?? json as? [Any] else {
                 return failure(502, "CONNECTION_FAILED", "服务响应不是兼容的模型列表")
             }
-            let rows = models.compactMap { model -> [String: String]? in
-                guard let id = model["id"] as? String else { return nil }
-                return ["id": id, "name": model["name"] as? String ?? id]
+            let rows = models.compactMap { raw -> [String: Any]? in
+                let model = raw as? [String: Any] ?? [:]
+                guard var id = (model["id"] ?? model["key"] ?? model["model_key"] ?? model["name"] ?? raw) as? String, !id.isEmpty else { return nil }
+                if id.hasPrefix("models/") { id = String(id.dropFirst(7)) }
+                let hint = (id + " " + String(describing: model["output_modalities"] ?? model["type"] ?? "")).lowercased()
+                let kind = hint.range(of: "video|seedance|kling|veo", options: .regularExpression) != nil ? "video"
+                    : hint.range(of: "image|img-[0-9]|seedream|flux", options: .regularExpression) != nil ? "image"
+                    : hint.range(of: "tts|audio|speech", options: .regularExpression) != nil ? "audio"
+                    : hint.range(of: "deepseek|gpt|claude|qwen|gemini|text", options: .regularExpression) != nil ? "text" : "unknown"
+                return ["id": id, "kind": kind, "modalities": [], "price": ""]
             }
-            return encode(200, ["success": true, "data": ["ok": true, "models": rows, "model_count": rows.count]])
-        } catch {
-            return failure(502, "CONNECTION_FAILED", "模型服务连接失败或超时")
-        }
+            let result: Any = platformRoute ? rows : ["ok": true, "models": rows, "model_count": rows.count] as [String: Any]
+            return encode(200, ["success": true, "data": result])
+        } catch { return failure(502, "CONNECTION_FAILED", "模型服务连接失败、返回格式无效或超时") }
     }
 
     private static func failure(_ status: Int, _ code: String, _ message: String) -> (Int, Data) {
@@ -148,5 +233,234 @@ enum ModelProbe {
                         newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
             completionHandler(nil)
         }
+    }
+}
+extension ModelProbe {
+    static func cleanJSON(_ text: String) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("```"), trimmed.hasSuffix("```"), let split = trimmed.firstIndex(of:"\n") else { return trimmed }
+        return String(trimmed[split...].dropLast(3)).trimmingCharacters(in:.whitespacesAndNewlines)
+    }
+
+    static func extract(channel:LocalAPIStore.TextChannel, instruction:String, input:Data) async throws -> [[String:Any]] {
+        guard let base = URL(string:channel.base), base.scheme == "https", base.host != nil, base.user == nil else { throw URLError(.badURL) }
+        let root = base.path.isEmpty || base.path == "/" ? base.appendingPathComponent("v1") : base
+        var req = URLRequest(url:root.appendingPathComponent("chat/completions"),timeoutInterval:120)
+        req.httpMethod = "POST"
+        req.setValue("application/json",forHTTPHeaderField:"Content-Type")
+        req.setValue("Bearer "+channel.key,forHTTPHeaderField:"Authorization")
+        let messages = [["role":"system","content":instruction+"。所有字段中文，仅返回 JSON 对象数组，无解释或代码块。"],["role":"user","content":String(decoding:input,as:UTF8.self)]]
+        req.httpBody = try JSONSerialization.data(withJSONObject:["model":channel.model,"messages":messages] as [String:Any])
+        let session = URLSession(configuration:.ephemeral,delegate:NoRedirect(),delegateQueue:nil)
+        defer { session.finishTasksAndInvalidate() }
+        let (data,response) = try await session.data(for:req)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+              let j = try JSONSerialization.jsonObject(with:data) as? [String:Any],
+              let choice = (j["choices"] as? [[String:Any]])?.first,
+              let message = choice["message"] as? [String:Any], let content = message["content"] as? String,
+              let rows = try JSONSerialization.jsonObject(with:Data(cleanJSON(content).utf8)) as? [[String:Any]],
+              !rows.isEmpty, rows.count <= 150 else { throw URLError(.cannotParseResponse) }
+        return rows
+    }
+}
+
+
+extension ModelProbe {
+    static func generateVideo(prompt: String, channel: LocalAPIStore.TextChannel, options: [String: Any]) async -> ImageOutcome {
+        guard let base = URL(string: channel.base), base.scheme == "https", base.host != nil,
+              base.user == nil, base.password == nil, base.query == nil, base.fragment == nil else {
+            return .failure("请输入有效的 HTTPS 视频渠道地址")
+        }
+        let h3 = base.path.split(separator: "/").suffix(2).joined(separator: "/") == "api/h3"
+        let session = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        let key = channel.key
+        func call(_ root: URL, _ path: String, _ payload: [String: Any]? = nil) async throws -> [String: Any] {
+            guard path.hasPrefix("/"), !path.hasPrefix("//"), !path.contains(".."), !path.contains("?"), !path.contains("#") else {
+                throw URLError(.badURL)
+            }
+            var request = URLRequest(url: root.appendingPathComponent(String(path.dropFirst())), timeoutInterval: 90)
+            request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
+            if let payload {
+                request.httpMethod = "POST"
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                request.httpBody = try JSONSerialization.data(withJSONObject: payload)
+            }
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                  let json = try JSONSerialization.jsonObject(with: data) as? [String: Any], json["error"] == nil || json["error"] is NSNull else {
+                throw URLError(.badServerResponse)
+            }
+            return json["data"] as? [String: Any] ?? json
+        }
+        do {
+            let duration = options["duration"] as? Int ?? 6
+            let ratio = options["aspect_ratio"] as? String ?? "16:9"
+            let reference = options["first_frame_url"] as? String ?? options["image_url"] as? String
+            var payload: [String: Any] = ["model": channel.model, "prompt": prompt, "seconds": duration]
+            let configured = channel.endpoint ?? ""
+            let endpoint = configured.isEmpty ? (h3 ? "/v2/video_generation" : "/videos") : configured
+            if h3 {
+                let frames = channel.model.lowercased().contains("frames")
+                var content: [[String: Any]] = [["type": "text", "text": prompt]]
+                if let reference, !reference.isEmpty {
+                    if let local = MediaFiles.fileURL(forRelativePath: reference) {
+                        let host = base.deletingLastPathComponent().deletingLastPathComponent()
+                        let uploads = host.appendingPathComponent("api/open/v1")
+                        let bytes = try Data(contentsOf: local)
+                        let mime = MediaFiles.mimeType(forExtension: local.pathExtension)
+                        let created = try await call(uploads, "/uploads", ["filename": local.lastPathComponent, "content_type": mime, "byte_length": bytes.count, "sha256": SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()])
+                        guard let id = (created["asset_id"] ?? created["id"]) as? String,
+                              id.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil else { throw URLError(.cannotParseResponse) }
+                        if (created["state"] as? String)?.uppercased() != "READY" {
+                            guard let upload = created["upload"] as? [String: Any], let link = upload["url"] as? String,
+                                  let url = URL(string: link), url.scheme == "https" else { throw URLError(.badURL) }
+                            var put = URLRequest(url: url)
+                            put.httpMethod = "PUT"
+                            for (name, value) in upload["headers"] as? [String: String] ?? [:] { put.setValue(value, forHTTPHeaderField: name) }
+                            let (_, response) = try await session.upload(for: put, from: bytes)
+                            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { throw URLError(.badServerResponse) }
+                            _ = try await call(uploads, "/uploads/" + id + "/complete", [:])
+                        }
+                        var ready = false
+                        for _ in 0..<20 {
+                            let asset = try await call(uploads, "/assets/" + id)
+                            let state = ((asset["state"] ?? asset["status"]) as? String)?.uppercased()
+                            if state == "READY" { ready = true; break }
+                            if state == "FAILED" { break }
+                            try await Task.sleep(nanoseconds: 2_000_000_000)
+                        }
+                        guard ready else { return .failure("BYY 参考图未就绪") }
+                        payload[frames ? "first_frame_asset_id" : "reference_image_asset_ids"] = frames ? id as Any : [id]
+                    } else if let link = URL(string: reference), link.scheme == "https" {
+                        content.append(["type": "image_url", "image_url": ["url": reference], "role": frames ? "first_frame" : "reference_image"])
+                    } else { return .failure("找不到分镜参考图") }
+                } else if frames { return .failure("首尾帧模型至少需要一张参考图") }
+                payload["content"] = content
+                payload["prompt"] = nil
+                payload["seconds"] = nil
+                payload["duration"] = duration
+                payload["ratio"] = ratio
+                payload["resolution"] = options["resolution"] as? String ?? "768p"
+            } else if let reference, !reference.isEmpty {
+                return .failure("参考图视频请配置 BYY H3 兼容渠道")
+            }
+            let sent = try await call(base, endpoint, payload)
+            guard let id = (sent["task_id"] ?? sent["id"]) as? String,
+                  id.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil else { return .failure("视频服务未返回任务编号") }
+            let template = channel.queryEndpoint ?? ""
+            let path = template.isEmpty ? (h3 ? "/v2/query/video_generation/" : "/videos/") + id : template.replacingOccurrences(of: "{taskId}", with: id).replacingOccurrences(of: "{id}", with: id)
+            for _ in 0..<120 {
+                try await Task.sleep(nanoseconds: 5_000_000_000)
+                let report = try await call(base, path)
+                let task = report["task"] as? [String: Any] ?? report
+                let status = (task["status"] as? String ?? "").lowercased()
+                if ["failed","error","cancelled","canceled","expired"].contains(status) { return .failure("视频服务生成失败") }
+                if ["succeeded","completed"].contains(status) {
+                    let content = task["content"] as? [String: Any]
+                    let outputs = (task["sparkcine"] as? [String: Any])?["outputs"] as? [[String: Any]]
+                    let link = (content?["url"] ?? content?["video_url"] ?? outputs?.first?["download_url"] ?? task["video_url"]) as? String
+                    guard let link, let url = URL(string: link), url.scheme == "https" else {
+                        return .failure("视频已完成，但没有返回可下载的地址")
+                    }
+                    let (file, response) = try await URLSession.shared.download(from: url)
+                    guard let http = response as? HTTPURLResponse, http.statusCode == 200, http.url?.scheme == "https",
+                          let saved = MediaFiles.save(filename: "generated.mp4", data: try Data(contentsOf: file, options: .mappedIfSafe)) else {
+                        return .failure("视频下载或保存失败")
+                    }
+                    return .success(saved)
+                }
+            }
+            return .failure("等待视频服务超时")
+        } catch { return .failure("视频服务请求失败，请检查渠道、模型与素材") }
+    }
+}
+
+extension ModelProbe {
+    static func generateSpeech(_ text: String, voice: String?, channel: LocalAPIStore.TextChannel) async -> ImageOutcome {
+        guard let base = URL(string: channel.base), base.scheme == "https", base.host != nil,
+              base.user == nil, base.password == nil, base.query == nil, base.fragment == nil else {
+            return .failure("语音渠道需要有效的 HTTPS 地址")
+        }
+        let root = base.path.isEmpty || base.path == "/" ? base.appendingPathComponent("v1") : base
+        let path = channel.endpoint.flatMap { $0.isEmpty ? nil : $0 } ?? "/audio/speech"
+        guard path.hasPrefix("/"), !path.hasPrefix("//"), !path.contains(".."), !path.contains("?"), !path.contains("#") else {
+            return .failure("语音渠道的生成路径无效")
+        }
+        var request = URLRequest(url: root.appendingPathComponent(String(path.dropFirst())), timeoutInterval: 90)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer " + channel.key, forHTTPHeaderField: "Authorization")
+        request.httpBody = try? JSONSerialization.data(withJSONObject: [
+            "model": channel.model, "input": text,
+            "voice": voice.flatMap { $0.isEmpty ? nil : $0 } ?? "alloy", "response_format": "mp3"
+        ])
+        let session = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        do {
+            let (bytes, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                return .failure("语音模型拒绝了请求，请检查模型、音色和额度")
+            }
+            let extensions = ["audio/mpeg": "mp3", "audio/mp3": "mp3", "audio/wav": "wav", "audio/x-wav": "wav",
+                              "audio/mp4": "m4a", "audio/aac": "aac"]
+            guard let ext = extensions[http.mimeType ?? ""],
+                  let saved = MediaFiles.save(filename: "speech." + ext, data: bytes) else {
+                return .failure("语音服务未返回可保存的音频")
+            }
+            return .success(saved)
+        } catch { return .failure("语音生成失败或超时") }
+    }
+}
+
+extension ModelProbe {
+    static func describeImage(_ reference: String, input: [String: Any], channel: LocalAPIStore.TextChannel) async -> ImageOutcome {
+        guard let base = URL(string: channel.base), base.scheme == "https", base.host != nil,
+              base.user == nil, base.password == nil, base.query == nil, base.fragment == nil else {
+            return .failure("请检查文本模型的 HTTPS 地址")
+        }
+        let image: String
+        if let url = URL(string: reference), url.scheme == "https", url.user == nil, url.password == nil {
+            image = reference
+        } else {
+            var relative = reference
+            if let url = URL(string: reference), url.scheme == "douju", url.host == "app" { relative = url.path }
+            guard relative.hasPrefix("/static/") || relative.hasPrefix("uploads/"),
+                  let file = MediaFiles.fileURL(forRelativePath: relative),
+                  ["png", "jpg", "jpeg", "webp"].contains(file.pathExtension.lowercased()),
+                  let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 10_000_000,
+                  let bytes = try? Data(contentsOf: file, options: .mappedIfSafe) else {
+                return .failure("找不到参考图，或参考图格式、大小不受支持")
+            }
+            image = "data:" + MediaFiles.mimeType(forExtension: file.pathExtension) + ";base64," + bytes.base64EncodedString()
+        }
+        let root = base.path.isEmpty || base.path == "/" ? base.appendingPathComponent("v1") : base
+        let type = input["entity_type"] as? String ?? "character"
+        let label = ["character":"角色", "scene":"场景", "prop":"道具"][type] ?? "主体"
+        let name = String((input["entity_name"] as? String ?? "").prefix(100))
+        let prompt = "用中文描述图片中" + label + "「" + name + "」的外观、颜色、材质等可见细节，供后续生图复用。只返回包含 description 字段的 JSON 对象。"
+        let content: [[String: Any]] = [["type": "text", "text": prompt], ["type": "image_url", "image_url": ["url": image]]]
+        let messages: [[String: Any]] = [["role": "user", "content": content]]
+        var request = URLRequest(url: root.appendingPathComponent("chat/completions"), timeoutInterval: 100)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer " + channel.key, forHTTPHeaderField: "Authorization")
+        request.httpBody = try? JSONSerialization.data(withJSONObject: ["model": channel.model, "messages": messages])
+        let session = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        do {
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                  let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let choice = (json["choices"] as? [[String: Any]])?.first,
+                  let message = choice["message"] as? [String: Any],
+                  let raw = message["content"] as? String else {
+                return .failure("模型未返回图片描述，请检查该模型是否支持图片输入")
+            }
+            let decoded = (try? JSONSerialization.jsonObject(with: Data(cleanJSON(raw).utf8))) as? [String: Any]
+            let description = ((decoded?["description"] as? String) ?? raw).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !description.isEmpty else { return .failure("模型返回了空描述") }
+            return .success(["description": description])
+        } catch { return .failure("图片描述生成失败或超时") }
     }
 }

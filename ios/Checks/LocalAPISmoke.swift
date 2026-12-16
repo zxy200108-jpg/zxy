@@ -40,6 +40,28 @@ struct LocalAPISmoke {
         }
         print("项目、分集、分镜及重启后持久化检查通过")
 
+        // Canvas layout is stored with the project so every entry point sees the same graph.
+        let layout = ["nodes": [["id": "board-1", "position": ["x": 240, "y": 160]]]] as [String: Any]
+        let groups = [["id": "group-1", "title": "第一幕"]]
+        _ = try request("PUT", path + "/canvas-layout", ["canvas_layout": layout, "workflow_groups": groups])
+        let canvasProject = try request("GET", path) as? [String: Any]
+        let metadata = canvasProject?["metadata"] as? [String: Any]
+        guard metadata?["canvas_layout"] != nil,
+              (metadata?["workflow_groups"] as? [[String: Any]])?.count == 1 else {
+            throw CheckFailure(message: "画布布局没有保存在项目中")
+        }
+
+        // The same generated media URL must appear once in the shared material library.
+        let media = ["name": "共享图片", "type": "image", "url": "/static/uploads/shared.png", "drama_id": projectID] as [String: Any]
+        _ = try request("POST", "/assets", media, expected: 201)
+        _ = try request("POST", "/assets/collect", ["items": [media]])
+        let library = try request("GET", "/assets?drama_id=\(projectID)&page_size=100") as? [String: Any]
+        let libraryItems = library?["items"] as? [[String: Any]] ?? []
+        guard libraryItems.filter({ $0["url"] as? String == media["url"] as? String }).count == 1 else {
+            throw CheckFailure(message: "生成媒体重复加入共享素材库")
+        }
+        print("画布布局、项目关联素材同步检查通过")
+
         // 本轮补入的接口：团队库、场景模型路由、生成记录、素材与任务。
         _ = try request("GET", "/character-library")
         _ = try request("POST", "/character-library", ["name": "团队角色"], expected: 201)

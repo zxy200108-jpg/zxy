@@ -349,11 +349,11 @@
     return key === 'assets' ? '/media-library'
       : key === 'config' ? '/ai-config'
       : key === 'hub' ? '/free-create'
-      : key === 'canvas' ? '/tools/mbhb/'
+      : key === 'canvas' ? '/'
       : '/';
   }
 
-  function onTab(t) {
+  function onTab(t) { if(t.key==='canvas') return window.openDoujuCanvas();
     closeDrawer();
     if (t.key === 'more') { openDrawer(); return; }
     if (t.key === activeKey()) {
@@ -837,3 +837,4 @@
     boot();
   }
 })();
+

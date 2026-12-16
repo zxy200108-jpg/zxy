@@ -69,6 +69,7 @@ enum MultipartBody {
     struct FilePart {
         let filename: String
         let data: Data
+        let fields: [String: String]
     }
 
     static func firstFile(in request: URLRequest) -> FilePart? {
@@ -85,22 +86,31 @@ enum MultipartBody {
             cursor = found.upperBound
         }
         guard marks.count >= 2 else { return nil }
+        var file: (String, Data)?
+        var fields: [String: String] = [:]
         for index in 0..<(marks.count - 1) {
             let start = marks[index].upperBound
             let end = marks[index + 1].lowerBound
             guard start < end, end <= body.count,
                   let separator = body.range(of: headerSeparator, in: start..<end) else { continue }
-            guard let headers = String(data: body.subdata(in: start..<separator.lowerBound), encoding: .utf8),
-                  let filename = filename(fromHeaders: headers) else { continue }
+            guard let headers = String(data: body.subdata(in: start..<separator.lowerBound), encoding: .utf8) else { continue }
             var contentEnd = end
             if contentEnd - 2 >= separator.upperBound,
                body.subdata(in: (contentEnd - 2)..<contentEnd) == trailingCRLF {
                 contentEnd -= 2
             }
             guard contentEnd > separator.upperBound else { continue }
-            return FilePart(filename: filename, data: body.subdata(in: separator.upperBound..<contentEnd))
+            let bytes = body.subdata(in: separator.upperBound..<contentEnd)
+            if let filename = dispositionValue("filename", in: headers) {
+                if file == nil { file = (filename, bytes) }
+            } else if let name = dispositionValue("name", in: headers),
+                      ["drama_id", "category", "name", "description"].contains(name),
+                      bytes.count <= 8192, let text = String(data: bytes, encoding: .utf8) {
+                fields[name] = text
+            }
         }
-        return nil
+        guard let file else { return nil }
+        return FilePart(filename: file.0, data: file.1, fields: fields)
     }
 
     private static func boundaryValue(_ contentType: String) -> String? {
@@ -116,10 +126,10 @@ enum MultipartBody {
         return nil
     }
 
-    private static func filename(fromHeaders headers: String) -> String? {
+    private static func dispositionValue(_ field: String, in headers: String) -> String? {
         for line in headers.split(separator: "\r\n") {
             guard line.lowercased().hasPrefix("content-disposition") else { continue }
-            guard let range = line.range(of: "filename=\"") else { return nil }
+            guard let range = line.range(of: ";\\s*" + field + "=\"", options: .regularExpression) else { return nil }
             let rest = line[range.upperBound...]
             guard let closing = rest.firstIndex(of: "\"") else { return nil }
             let name = String(rest[rest.startIndex..<closing])

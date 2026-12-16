@@ -21,25 +21,45 @@ final class LocalAPIStore {
                      "prop_libraries"] where tables[name] == nil {
             tables[name] = []
         }
-        // Android marks orphaned running rows as failed on startup; iOS does the same so a
-        // killed process never leaves a task spinning forever in the UI.
-        if var tasks = tables["async_tasks"], !tasks.isEmpty {
-            var changed = false
-            for index in tasks.indices {
-                let status = tasks[index]["status"] as? String ?? ""
-                guard ["pending", "processing", "running"].contains(status) else { continue }
-                tasks[index]["status"] = "failed"
-                tasks[index]["error"] = "应用上次退出时任务中断"
-                tasks[index]["updated_at"] = ISO8601DateFormatter().string(from: Date())
-                changed = true
-            }
-            if changed {
-                tables["async_tasks"] = tasks
-                if let data = try? JSONSerialization.data(withJSONObject: tables, options: [.sortedKeys]) {
-                    try? data.write(to: fileURL, options: .atomic)
+        reconcileInterruptedJobs()
+    }
+
+    private func reconcileInterruptedJobs() {
+        let unfinished: Set<String> = ["pending", "queued", "processing", "running", "generating"]
+        let message = "应用上次退出时任务中断"
+        let time = ISO8601DateFormatter().string(from: Date())
+        var finishedResults: [String: [String: Any]] = [:]
+        var changed = false
+
+        // A completed media record may have been saved just before its task status.
+        for (table, field) in [("image_generations", "image_url"), ("video_generations", "video_url")] {
+            for row in tables[table] ?? [] where row["status"] as? String == "completed" {
+                if let task = row["task_id"] as? String, let url = row[field] as? String, !url.isEmpty {
+                    var result: [String: Any] = [field: url, "url": url]
+                    if let local = row["local_path"] { result["local_path"] = local }
+                    finishedResults[task] = result
                 }
             }
         }
+        for table in ["async_tasks", "image_generations", "video_generations", "video_merges"] {
+            guard var rows = tables[table] else { continue }
+            for i in rows.indices where rows[i]["deleted_at"] == nil {
+                guard let status = rows[i]["status"] as? String, unfinished.contains(status) else { continue }
+                let task = table == "async_tasks" ? rows[i]["id"] as? String : nil
+                if let task, let result = finishedResults[task] {
+                    rows[i]["status"] = "completed"
+                    rows[i]["progress"] = 100
+                    rows[i]["result"] = result
+                } else {
+                    rows[i]["status"] = "failed"
+                    rows[i][table == "async_tasks" ? "error" : "error_msg"] = message
+                }
+                rows[i]["updated_at"] = time
+                changed = true
+            }
+            tables[table] = rows
+        }
+        if changed { flush() }
     }
 
     /// Web route names for the three shared material libraries.
@@ -72,22 +92,42 @@ final class LocalAPIStore {
         let base: String
         let model: String
         let key: String
+        var endpoint: String? = nil
+        var queryEndpoint: String? = nil
     }
 
-    func textChannel() -> TextChannel? { channel(service: "text") }
+    func textChannel(model: String? = nil) -> TextChannel? { channel(service: "text", model: model) }
 
     /// Returns the first usable channel for a service type, preferring the default one.
-    func channel(service: String) -> TextChannel? {
+    func channel(service: String, model requestedModel: String? = nil, configID: Int? = nil) -> TextChannel? {
         lock.lock()
         defer { lock.unlock() }
         let rows = (tables["ai-configs"] ?? []).filter {
             $0["deleted_at"] == nil && $0["service_type"] as? String == service && $0["is_active"] as? Bool != false
+                && (configID == nil || $0["id"] as? Int == configID)
         }.sorted {
             ($0["is_default"] as? Bool == true ? 1 : 0) > ($1["is_default"] as? Bool == true ? 1 : 0)
         }
         for row in rows {
             guard let id = row["id"] as? Int, let base = row["base_url"] as? String else { continue }
-            let model = row["default_model"] as? String ?? row["model"] as? String ?? (row["model"] as? [String])?.first ?? ""
+            let stored = row["model"]
+            let models: [String]
+            if let list = stored as? [String] {
+                models = list
+            } else if let raw = stored as? String {
+                models = ((try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String]) ?? [raw]
+            } else {
+                models = []
+            }
+            let preferred = (row["default_model"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let explicit = requestedModel?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let model: String
+            if let explicit, !explicit.isEmpty {
+                guard models.contains(explicit) || preferred == explicit else { continue }
+                model = explicit
+            } else {
+                model = preferred.flatMap { $0.isEmpty ? nil : $0 } ?? models.first ?? ""
+            }
             guard !model.isEmpty else { continue }
             let query: [String: Any] = [
                 kSecClass as String: kSecClassGenericPassword,
@@ -99,7 +139,7 @@ final class LocalAPIStore {
             let status = SecItemCopyMatching(query as CFDictionary, &value)
             guard status == errSecSuccess || status == errSecItemNotFound else { continue }
             let key = (value as? Data).flatMap { String(data: $0, encoding: .utf8) } ?? ""
-            return TextChannel(base: base, model: model, key: key)
+            return TextChannel(base: base, model: model, key: key, endpoint: row["endpoint"] as? String, queryEndpoint: row["query_endpoint"] as? String)
         }
         return nil
     }
@@ -115,7 +155,7 @@ final class LocalAPIStore {
         guard !parts.isEmpty else { return failure(404, "NOT_FOUND", "接口不存在") }
         let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         // Multipart uploads must be handled before the JSON body parse.
-        if method == "POST", parts.count == 2, parts.first == "upload", parts[1] == "image" {
+        if method == "POST", parts == ["upload", "image"] || parts == ["images", "upload"] {
             return uploadFile(request, intoAssets: false)
         }
         if method == "POST", parts.count == 2, parts.first == "assets", parts[1] == "upload" {
@@ -128,6 +168,7 @@ final class LocalAPIStore {
             return failure(400, "BAD_REQUEST", "请求内容必须是有效的 JSON 对象")
         }
 
+        if method == "POST", let generation = startExtraction(parts, body) { return generation }
         if parts.first == "dramas" {
             if parts.count == 1 { return dramas(method: method, query: query, body: body) }
             if parts.count == 2, parts[1] == "stats", method == "GET" {
@@ -135,6 +176,13 @@ final class LocalAPIStore {
                 return success(["total": live.count, "by_status": statusCounts(live)])
             }
             if parts.count >= 2, let id = Int(parts[1]) {
+                if parts.count == 3, parts[2] == "canvas-layout", method == "PUT" {
+                    let row = tables["dramas"]?.first { $0["id"] as? Int == id && $0["deleted_at"] == nil }
+                    var meta = row?["metadata"] as? [String: Any] ?? [:]
+                    if let raw = row?["metadata"] as? String, let json = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any] { meta = json }
+                    for field in ["canvas_layout", "workflow_groups"] where body[field] != nil { meta[field] = body[field] }
+                    return drama(id: id, method: "PUT", body: ["metadata":meta])
+                }
                 if parts.count == 2 { return drama(id: id, method: method, body: body) }
                 if parts.count == 3, ["episodes", "characters", "scenes", "props"].contains(parts[2]) {
                     return related(table: parts[2], dramaID: id, method: method, query: query, body: body)
@@ -387,7 +435,17 @@ final class LocalAPIStore {
             }
             if let key, method != "DELETE" { values["has_api_key"] = !key.isEmpty }
         }
-        return entities(table: "ai-configs", tail: tail, method: method, query: query, body: values)
+        let result = entities(table: "ai-configs", tail: tail, method: method, query: query, body: values)
+        if result.0 < 300, values["is_default"] as? Bool == true, var configs = tables["ai-configs"],
+           let chosen = configs.first(where: { $0["id"] as? Int == id }), chosen["is_active"] as? Bool != false,
+           let service = chosen["service_type"] as? String {
+            for i in configs.indices where configs[i]["service_type"] as? String == service && configs[i]["id"] as? Int != id {
+                configs[i]["is_default"] = false
+            }
+            tables["ai-configs"] = configs
+            persist()
+        }
+        return result
     }
 
     /// Keep provider secrets out of the JSON store and browser responses.
@@ -748,20 +806,40 @@ final class LocalAPIStore {
     private func createGeneration(table: String, kind: String, body: [String: Any]) -> (Int, Data) {
         let prompt = (body["prompt"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty else { return failure(400, "BAD_REQUEST", "提示词为空") }
-        guard kind == "image" else {
-            return failure(501, "NO_CHANNEL", "iOS 版视频生成渠道尚未接入，可先用安卓版生成或导入已有视频")
-        }
-        guard let channel = channel(service: "image") else {
-            return failure(501, "NO_CHANNEL", "尚未配置图片生成渠道")
+        let isBoard = body["storyboard_id"] != nil
+        let model = body["model"] as? String
+        let configID = body["config_id"] as? Int
+        let selected = kind == "video" ? channel(service: "video", model: model, configID: configID)
+            : (isBoard ? channel(service: "storyboard_image", model: model, configID: configID) : nil)
+                ?? channel(service: "image", model: model, configID: configID)
+        guard let channel = selected else {
+            return failure(400, "NO_CHANNEL", "所选模型在对应服务中未启用，请检查 AI 配置")
         }
         var values = body
-        values["prompt"] = prompt
+        var finalPrompt = prompt
+        if let sid = body["storyboard_id"] as? Int, let board = tables["storyboards"]?.first(where: { $0["id"] as? Int == sid }),
+           let ep = tables["episodes"]?.first(where: { $0["id"] as? Int == board["episode_id"] as? Int }),
+           let did = ep["drama_id"] as? Int {
+            values["drama_id"] = did
+            for (kind, field) in [("characters","character_ids"),("props","prop_ids")] {
+                let ids = board[field] as? [Int] ?? []
+                for item in tables[kind] ?? [] where item["drama_id"] as? Int == did && item["deleted_at"] == nil && ids.contains(item["id"] as? Int ?? -1) {
+                    let info = ["name","appearance","description","prompt"].compactMap { item[$0] as? String }.joined(separator:"，")
+                    finalPrompt += "。跨镜头保持外观一致：" + info
+                }
+            }
+        }
+        values["prompt"] = finalPrompt
+        values["model"] = channel.model
+        let effectivePrompt = finalPrompt
+        let ratio = body["aspect_ratio"] as? String ?? ""
+        let projectID = values["drama_id"] as? Int
         let row = insert(values, into: table, defaults: ["status": "pending", "progress": 0])
         guard let id = row["id"] as? Int else {
             return failure(500, "STORE_WRITE_FAILED", "生成记录写入失败")
         }
         let task = createTask(resourceID: String(describing: body["drama_id"] ?? ""),
-                              kind: "image_generation", message: "正在生成图片")
+                              kind: kind + "_generation", message: "正在生成")
         let taskID = task["id"] as? String ?? ""
         updateRow(table: table, id: id, patch: ["task_id": taskID, "status": "processing"])
         var current = row
@@ -769,17 +847,27 @@ final class LocalAPIStore {
         current["status"] = "processing"
         Task { [weak self] in
             guard let self else { return }
-            let outcome = await ModelProbe.generateImage(prompt: prompt, channel: channel)
+            let outcome: ModelProbe.ImageOutcome
+            if kind == "video" {
+                outcome = await ModelProbe.generateVideo(prompt: effectivePrompt, channel: channel, options: body)
+            } else {
+                outcome = await ModelProbe.generateImage(prompt: effectivePrompt, channel: channel, ratio: ratio)
+            }
             switch outcome {
             case .success(let payload):
                 self.updateRow(table: table, id: id, patch: [
                     "status": "completed", "progress": 100,
-                    "image_url": payload["url"] ?? "",
+                    kind + "_url": payload["url"] ?? "",
                     "url": payload["url"] ?? "",
                     "local_path": payload["local_path"] ?? "",
                     "completed_at": self.timestamp()
                 ])
-                self.updateTask(id: taskID, patch: ["status": "completed", "progress": 100])
+                if let url = payload["url"] as? String {
+                    self.syncMedia(url, type: kind, project: projectID, name: prompt, board: body["storyboard_id"] as? Int)
+                }
+                var result = payload
+                result[kind + "_url"] = payload["url"]
+                self.updateTask(id: taskID, patch: ["status": "completed", "progress": 100, "result":result])
             case .failure(let message):
                 self.updateRow(table: table, id: id, patch: [
                     "status": "failed", "error_msg": message, "completed_at": self.timestamp()
@@ -887,7 +975,7 @@ final class LocalAPIStore {
             return failure(400, "BAD_REQUEST", "不支持此图片或视频格式")
         }
         let query = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems } ?? []
-        let dramaQuery = value("drama_id", query)
+        let dramaQuery = part.fields["drama_id"] ?? value("drama_id", query)
         guard intoAssets else {
             var payload = saved
             payload["path"] = saved["local_path"] ?? ""
@@ -901,7 +989,12 @@ final class LocalAPIStore {
             "file_size": saved["size"] ?? 0,
             "mime_type": saved["mime_type"] ?? ""
         ]
-        if let dramaID = Int(dramaQuery) { values["drama_id"] = dramaID }
+        if let dramaID = Int(dramaQuery), dramaID > 0 { values["drama_id"] = dramaID }
+        for field in ["category", "name", "description"] {
+            if let item = part.fields[field], !item.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                values[field] = item
+            }
+        }
         let row = insert(values, into: "assets")
         return response(201, ["success": true, "data": row, "timestamp": timestamp()])
     }
@@ -923,24 +1016,177 @@ final class LocalAPIStore {
             return failure(400, "BAD_REQUEST", "items 为空")
         }
         let checkOnly = body["check_only"] as? Bool ?? false
+        func projectID(_ value: Any?) -> Int? {
+            let id = value as? Int ?? (value as? String).flatMap { Int($0) }
+            return id.flatMap { $0 > 0 ? $0 : nil }
+        }
+        let project = projectID(body["drama_id"])
         var output: [[String: Any]] = []
         for item in items {
-            let url = item["url"] as? String ?? ""
-            var result = item
-            result["exists"] = !url.isEmpty
-            if !checkOnly, !url.isEmpty {
+            let source = (item["url"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let relative = source.hasPrefix("douju://app/static/") ? URL(string: source)?.path ?? source : source
+            let url = relative.hasPrefix("uploads/") ? "/static/" + relative : relative
+            let owner = projectID(item["drama_id"]) ?? project
+            var result: [String: Any] = ["url": url, "existed": false, "exists": false, "id": NSNull(), "asset_id": NSNull()]
+            guard url.hasPrefix("https://") || url.hasPrefix("/static/") else {
+                result["error"] = url.isEmpty ? "缺少 url" : "素材地址不受支持"
+                output.append(result)
+                continue
+            }
+            if let existing = tables["assets"]?.first(where: {
+                $0["url"] as? String == url && $0["deleted_at"] == nil && ($0["drama_id"] as? Int) == owner
+            }) {
+                result["existed"] = true
+                result["exists"] = true
+                result["id"] = existing["id"]
+                result["asset_id"] = existing["id"]
+            } else if !checkOnly {
                 var values: [String: Any] = [
-                    "name": item["name"] ?? url,
-                    "url": url,
-                    "type": item["type"] ?? "image",
-                    "source_type": "collect"
+                    "name": item["name"] ?? "收集素材", "url": url,
+                    "type": item["type"] ?? "image", "source_type": "collect"
                 ]
-                if let dramaID = item["drama_id"] as? Int { values["drama_id"] = dramaID }
+                if let owner { values["drama_id"] = owner }
+                if let category = item["category"] as? String { values["category"] = category }
+                if url.hasPrefix("/static/") {
+                    guard let file = MediaFiles.fileURL(forRelativePath: url) else {
+                        result["error"] = "本机素材不存在"
+                        output.append(result)
+                        continue
+                    }
+                    values["local_path"] = String(url.dropFirst("/static/".count))
+                    values["file_size"] = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize
+                    values["mime_type"] = MediaFiles.mimeType(forExtension: file.pathExtension)
+                }
                 let row = insert(values, into: "assets")
-                result["asset_id"] = row["id"] ?? NSNull()
+                result["id"] = row["id"]
+                result["asset_id"] = row["id"]
             }
             output.append(result)
         }
         return success(output)
+    }
+}
+extension LocalAPIStore {
+    func syncMedia(_ url:String,type:String,project:Int?,name:String,board:Int?) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !url.isEmpty else { return }
+        if !(tables["assets"] ?? []).contains(where: { $0["url"] as? String == url && $0["deleted_at"] == nil && ($0["drama_id"] as? Int) == project }) {
+            var media:[String:Any] = ["type":type,"url":url,"name":String(name.prefix(80)),"source_type":"generation"]
+            if let project { media["drama_id"] = project }
+            _ = insert(media,into:"assets")
+        }
+        if let board { updateRow(table:"storyboards",id:board,patch:[type+"_url":url]) }
+        flush()
+    }
+
+    private func startExtraction(_ path:[String],_ body:[String:Any]) -> (Int,Data)? {
+        var id:Int?
+        let kind:String
+        let prompt:String
+        let count = body["storyboard_count"] as? Int ?? 0
+        let includeNarration = body["include_narration"] as? Bool == true
+        if path == ["generation","characters"] {
+            id = body["episode_id"] as? Int
+            kind = "characters"; prompt = "提取出场人物。字段 name,role(main/supporting/minor),appearance,description,personality,voice_style"
+        } else if path.count == 4 && path[0] == "episodes" && path[2] == "props" && path[3] == "extract" {
+            id = Int(path[1]); kind = "props"; prompt = "提取道具及核心产品。字段 name,description,prompt。给出可在各镜保持一致的固定外观、材质和颜色"
+        } else if (path.count == 5 && path[0] == "images" && path[1] == "episode" && path[3] == "backgrounds" && path[4] == "extract") || (path.count == 4 && path[0] == "episodes" && path[2] == "scenes" && path[3] == "extract") {
+            id = Int(path[path[0] == "episodes" ? 1 : 2]); kind = "scenes"; prompt = "提取场景。字段 name,location,time,description,prompt"
+        } else if path.count == 3 && path[0] == "episodes" && path[2] == "storyboards" {
+            id = Int(path[1]); kind = "storyboards"
+            let narration = includeNarration ? "每镜增加 narration 字段，写简明口播解说。" : "不生成额外解说旁白。"
+            prompt = "按剧情拆成"+(count > 0 ? String(count) : "合适数量的")+"镜。每项字段 title,description,shot_type,angle,movement,action,dialogue,location,time,duration整数秒,image_prompt,video_prompt,scene_id数字,character_ids数字数组,prop_ids数字数组。关联ID只能来自提供的素材。atmosphere 描述氛围。"+narration+"按给定时长和画幅设计画面。"
+        } else { return nil }
+        guard let eid = id, let ep = tables["episodes"]?.first(where: { $0["id"] as? Int == eid && $0["deleted_at"] == nil }),
+              let did = ep["drama_id"] as? Int, let script = ep["script_content"] as? String, !script.isEmpty else {
+            return failure(400,"NO_SCRIPT","请先保存当前集剧本")
+        }
+        guard let config = textChannel(model: body["model"] as? String) else { return failure(400,"NO_MODEL","请启用所选文本模型") }
+        var context:[String:Any] = ["script":script]
+        if kind == "storyboards" {
+            guard (0...150).contains(count) else { return failure(400,"BAD_INPUT","分镜数量超出范围") }
+            for field in ["video_duration", "aspect_ratio", "style"] where body[field] != nil {
+                context[field] = body[field]
+            }
+            for table in ["characters","scenes","props"] {
+                context[table] = (tables[table] ?? []).filter { $0["drama_id"] as? Int == did && $0["deleted_at"] == nil }.map { item in
+                    item.filter { ["id","name","location","description","appearance","prompt"].contains($0.key) }
+                }
+            }
+        }
+        guard let input = try? JSONSerialization.data(withJSONObject:context) else { return failure(400,"BAD_INPUT","素材读取失败") }
+        let task = createTask(resourceID:String(eid),kind:kind+"_generation",message:"正在生成")
+        let taskID = task["id"] as! String
+        Task { [weak self] in
+            do {
+                let rows = try await ModelProbe.extract(channel:config,instruction:prompt,input:input)
+                if kind == "storyboards", count > 0, rows.count != count {
+                    self?.updateTask(id: taskID, patch: ["status":"failed","error":"模型返回的分镜数量与设置不一致，已保留原有分镜"])
+                    return
+                }
+                let cleanRows = kind == "storyboards" && !includeNarration ? rows.map { $0.filter { $0.key != "narration" } } : rows
+                self?.applyExtraction(cleanRows, kind:kind, episode:eid, drama:did, script:script, task:taskID)
+            } catch { self?.updateTask(id:taskID,patch:["status":"failed","error":"生成失败，请检查模型或返回格式"]) }
+        }
+        return success(["task_id":taskID,"status":"processing"])
+    }
+
+    private func applyExtraction(_ generated:[[String:Any]],kind:String,episode:Int,drama:Int,script:String,task:String) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard tables["episodes"]?.contains(where: { $0["id"] as? Int == episode && $0["deleted_at"] == nil && $0["script_content"] as? String == script }) == true,
+              generated.allSatisfy({ !(($0[kind == "storyboards" ? "title":"name"] as? String) ?? "").isEmpty }) else {
+            updateTask(id:task,patch:["status":"failed","error":"剧本已变更或生成内容缺少名称"]);return
+        }
+        let previous = tables
+        let fields = ["name","title","description","appearance","personality","voice_style","role","location","time","prompt","shot_type","angle","movement","action","dialogue","narration","atmosphere","duration","image_prompt","video_prompt"]
+        var saved:[[String:Any]] = []
+        if kind == "storyboards", var original = tables[kind] {
+            for i in original.indices where original[i]["episode_id"] as? Int == episode && original[i]["deleted_at"] == nil {
+                original[i]["deleted_at"] = timestamp()
+            }
+            tables[kind] = original
+        }
+        for (index,item) in generated.enumerated() {
+            var row = item.filter { fields.contains($0.key) && ($0.value is String || $0.value is NSNumber) }
+            row["drama_id"] = drama; row["episode_id"] = episode
+            if kind == "storyboards" {
+                row["storyboard_number"] = index+1
+                let text = fields.compactMap { item[$0] as? String }.joined(separator:" ")
+                for (table,field) in [("characters","character_ids"),("props","prop_ids"),("scenes","scene_id")] {
+                    let requested = item[field] as? [Int] ?? [item[field] as? Int ?? -1]
+                    let ids = (tables[table] ?? []).compactMap { asset -> Int? in
+                        guard asset["drama_id"] as? Int == drama, asset["deleted_at"] == nil, let id = asset["id"] as? Int else {return nil}
+                        let name = asset["name"] as? String ?? ""
+                        return requested.contains(id) || (!name.isEmpty && text.contains(name)) ? id : nil
+                    }
+                    if field == "scene_id" {row[field] = ids.first} else {row[field] = ids}
+                }
+            } else if let existing = tables[kind]?.first(where: { $0["drama_id"] as? Int == drama && $0["deleted_at"] == nil && ($0["name"] as? String) == (row["name"] as? String) }) {
+                saved.append(existing);continue
+            }
+            saved.append(insert(row,into:kind))
+        }
+        do {
+            let encoded = try JSONSerialization.data(withJSONObject:tables)
+            try encoded.write(to:fileURL,options:.atomic)
+            updateTask(id:task,patch:["status":"completed","progress":100,"result":[kind:saved]])
+        } catch { tables = previous;updateTask(id:task,patch:["status":"failed","error":"保存失败"]) }
+    }
+}
+
+extension LocalAPIStore {
+    func compositionInputs(_ id: Int) -> (project: Int, clips: [String], captions: [String], voices: [[String]])? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let row = tables["episodes"]?.first(where: { $0["id"] as? Int == id && $0["deleted_at"] == nil }),
+              let project = row["drama_id"] as? Int else { return nil }
+        let boards = storyboards(episodeID: id)
+        let clips = boards.compactMap { $0["video_url"] as? String }.filter { !$0.isEmpty }
+        guard !clips.isEmpty, clips.count == boards.count else { return nil }
+        let captions = boards.map { $0["narration"] as? String ?? "" }
+        let voices = boards.map { [$0["narration_audio_local_path"] as? String ?? "", $0["audio_local_path"] as? String ?? ""] }
+        return (project, clips, captions, voices)
     }
 }

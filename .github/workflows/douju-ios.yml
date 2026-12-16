@@ -1,13 +1,13 @@
 name: Build Douju iOS
 on:
   push:
-    branches: [douju-ios-build]
+    branches: [douju-ios-cloud-20261216]
   workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
 jobs:
   build:
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
@@ -33,29 +33,14 @@ jobs:
           test -f "$app/prompt-defaults.json"
           lipo "$app/DoujuIOS" -verify_arch arm64
           /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist" | grep -Fx com.douju.ios
-          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist" | grep -Fx 1.0
           mkdir -p package/Payload
           ditto "$app" package/Payload/DoujuIOS.app
           cd package
-          zip -qry ../iOS豆剧1.0.ipa Payload
+          zip -qry ../DoujuIOS-unsigned.ipa Payload
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: Douju-iOS-build
           path: |
-            iOS豆剧1.0.ipa
+            DoujuIOS-unsigned.ipa
             xcodebuild.log
-      - name: Publish IPA to release
-        if: success()
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          tag=douju-ios-latest
-          notes="iOS豆剧 1.0 · commit ${GITHUB_SHA} · 构建 ${GITHUB_RUN_NUMBER} · 未签名，需自行签名后安装"
-          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release edit "$tag" --title "iOS豆剧 1.0（未签名）" --notes "$notes" --repo "$GITHUB_REPOSITORY"
-            gh release delete-asset "$tag" DoujuIOS-unsigned.ipa --yes --repo "$GITHUB_REPOSITORY" || true
-            gh release upload "$tag" iOS豆剧1.0.ipa --clobber --repo "$GITHUB_REPOSITORY"
-          else
-            gh release create "$tag" iOS豆剧1.0.ipa --title "iOS豆剧 1.0（未签名）" --notes "$notes" --repo "$GITHUB_REPOSITORY"
-          fi
