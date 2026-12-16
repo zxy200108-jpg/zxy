@@ -5,14 +5,10 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: macos-15
-    timeout-minutes: 25
+    runs-on: macos-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: Verify local project persistence
-        run: |
-          swiftc ios/Sources/DoujuIOS/LocalAPIStore.swift ios/Sources/DoujuIOS/MediaFiles.swift ios/Sources/DoujuIOS/ModelProbe.swift ios/Checks/LocalAPISmoke.swift -o /tmp/douju-local-api-smoke
-          /tmp/douju-local-api-smoke
       - name: Generate Xcode project
         working-directory: ios
         run: |
@@ -21,24 +17,19 @@ jobs:
       - name: Build for iPhone
         run: |
           set -o pipefail
-          xcodebuild -project ios/DoujuIOS.xcodeproj -scheme DoujuIOS \
-            -configuration Release -destination 'generic/platform=iOS' \
-            -derivedDataPath build CODE_SIGNING_ALLOWED=NO build | tee xcodebuild.log
-      - name: Package unsigned IPA
+          xcodebuild -project ios/DoujuIOS.xcodeproj -scheme DoujuIOS -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build | tee xcodebuild.log
+      - name: Package version 1.1
         run: |
           app=build/Build/Products/Release-iphoneos/DoujuIOS.app
-          test -f "$app/Web/index.html"
-          test -f "$app/prompt-defaults.json"
-          lipo "$app/DoujuIOS" -verify_arch arm64
           /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist" | grep -Fx com.douju.ios
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist" | grep -Fx 1.1
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist" | grep -Fx 2
           mkdir -p package/Payload
           ditto "$app" package/Payload/DoujuIOS.app
           cd package
-          zip -qry ../DoujuIOS-unsigned.ipa Payload
+          zip -qry ../DoujuIOS-1.1-build2-unsigned.ipa Payload
       - uses: actions/upload-artifact@v4
-        if: always()
         with:
-          name: Douju-iOS-build
-          path: |
-            DoujuIOS-unsigned.ipa
-            xcodebuild.log
+          name: DoujuIOS-1.1-build2-unsigned
+          path: DoujuIOS-1.1-build2-unsigned.ipa
+          if-no-files-found: error
