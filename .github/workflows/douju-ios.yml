@@ -4,7 +4,64 @@ on:
 permissions:
   contents: read
 jobs:
+  test:
+    name: 自动回归 (单元测试 + UI 冒烟)
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pick an available iPhone simulator
+        id: sim
+        run: |
+          SIM=$(xcrun simctl list devices available | grep -E "iPhone" | head -1 | sed -E 's/.*(iPhone[^(]*[^ ]) \(.*/\1/' | xargs)
+          echo "name=$SIM" >> "$GITHUB_OUTPUT"
+          echo "Using simulator: $SIM"
+      - name: Generate Xcode project
+        working-directory: ios
+        run: |
+          command -v xcodegen >/dev/null || brew install xcodegen
+          xcodegen generate
+      - name: Run unit tests
+        run: |
+          set -o pipefail
+          xcodebuild test \
+            -project ios/DoujuIOS.xcodeproj \
+            -scheme DoujuIOS \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination "platform=iOS Simulator,name=${{ steps.sim.outputs.name }}" \
+            -derivedDataPath build-test \
+            -only-testing:DoujuIOSTests \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            test | tee unittests.log
+      - name: Run UI smoke tests
+        if: always()
+        run: |
+          set -o pipefail
+          xcodebuild test \
+            -project ios/DoujuIOS.xcodeproj \
+            -scheme DoujuIOS \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination "platform=iOS Simulator,name=${{ steps.sim.outputs.name }}" \
+            -derivedDataPath build-test \
+            -only-testing:DoujuIOSUITests \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            test | tee uitests.log
+      - name: Collect test results
+        if: always()
+        run: |
+          mkdir -p test-reports
+          cp unittests.log uitests.log test-reports/ 2>/dev/null || true
+          find build-test -name '*.xcresult' -exec cp -R {} test-reports/ \; 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DoujuIOS-test-reports
+          path: test-reports
+
   build:
+    needs: test
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
@@ -18,18 +75,18 @@ jobs:
         run: |
           set -o pipefail
           xcodebuild -project ios/DoujuIOS.xcodeproj -scheme DoujuIOS -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build | tee xcodebuild.log
-      - name: Package version 1.1
+      - name: Package version 1.2
         run: |
           app=build/Build/Products/Release-iphoneos/DoujuIOS.app
           /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist" | grep -Fx com.douju.ios
-          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist" | grep -Fx 1.1
-          /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist" | grep -Fx 2
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist" | grep -Fx 1.2
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist" | grep -Fx 3
           mkdir -p package/Payload
           ditto "$app" package/Payload/DoujuIOS.app
           cd package
-          zip -qry ../DoujuIOS-1.1-build2-unsigned.ipa Payload
+          zip -qry ../DoujuIOS-1.2-build3-unsigned.ipa Payload
       - uses: actions/upload-artifact@v4
         with:
-          name: DoujuIOS-1.1-build2-unsigned
-          path: DoujuIOS-1.1-build2-unsigned.ipa
+          name: DoujuIOS-1.2-build3-unsigned
+          path: DoujuIOS-1.2-build3-unsigned.ipa
           if-no-files-found: error

@@ -1,0 +1,26 @@
+# Apple and Xcode build products
+**/DerivedData/
+**/build/
+**/xcuserdata/
+**/*.xcuserstate
+**/.DS_Store
+
+# Android generated files and machine-local configuration
+**/.gradle/
+**/local.properties
+**/.build/
+android/bin/
+
+# Signing material and local secrets must never enter the source repository
+**/.env
+**/.env.*
+**/*.p12
+**/*.mobileprovision
+**/*.p8
+**/*.keystore
+**/*.jks
+
+# Local crash dumps and transient logs
+**/*.crash
+**/*.xcactivitylog
+**/*.tmp

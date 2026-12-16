@@ -98,6 +98,28 @@ final class LocalAPIStore {
 
     func textChannel(model: String? = nil) -> TextChannel? { channel(service: "text", model: model) }
 
+    /// 画布 V1 兼容层：按模型名在全部已启用渠道里找对应渠道（不限制 service）。
+    func v1Channel(forModel model: String) -> TextChannel? {
+        lock.lock()
+        defer { lock.unlock() }
+        for row in (tables["ai-configs"] ?? []).filter({ $0["deleted_at"] == nil && $0["is_active"] as? Bool != false }) {
+            for m in stringList(row["model"]) where m == model {
+                guard let id = row["id"] as? Int, let base = row["base_url"] as? String else { continue }
+                let preferred = row["default_model"] as? String
+                let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                    kSecAttrService as String: "com.douju.ios.ai-configs", kSecAttrAccount as String: String(id),
+                    kSecReturnData as String: true]
+                var value: CFTypeRef?
+                let status = SecItemCopyMatching(query as CFDictionary, &value)
+                guard status == errSecSuccess || status == errSecItemNotFound else { continue }
+                let key = (value as? Data).flatMap { String(data: $0, encoding: .utf8) } ?? ""
+                return TextChannel(base: base, model: preferred ?? m, key: key,
+                                   endpoint: row["endpoint"] as? String, queryEndpoint: row["query_endpoint"] as? String)
+            }
+        }
+        return nil
+    }
+
     /// Returns the first usable channel for a service type, preferring the default one.
     func channel(service: String, model requestedModel: String? = nil, configID: Int? = nil) -> TextChannel? {
         lock.lock()
@@ -160,6 +182,10 @@ final class LocalAPIStore {
         }
         if method == "POST", parts.count == 2, parts.first == "assets", parts[1] == "upload" {
             return uploadFile(request, intoAssets: true)
+        }
+        // 项目导入前端以 multipart/form-data 上传备份文件，不能走 JSON 解析。
+        if method == "POST", parts == ["dramas", "import"] {
+            return importArchive(request, [:])
         }
         let body: [String: Any]
         do {
@@ -258,11 +284,20 @@ final class LocalAPIStore {
             }
             return success(storyboards(episodeID: id))
         }
-        if ["characters", "scenes", "props", "assets", "storyboards"].contains(parts.first ?? ""), parts.count <= 2 {
+        // 只把「集合根」或「/:id」交给通用实体路由；
+        // /characters/batch-generate-images、/scenes/generate-image、/storyboards/batch-infer-params
+        // 这类两段式动作接口必须继续往下走到 parityRoute，否则会被这里吞成 404。
+        if ["characters", "scenes", "props", "assets", "storyboards"].contains(parts.first ?? ""),
+           parts.count <= 2, parts.count == 1 || Int(parts[1]) != nil {
             return entities(table: parts[0], tail: Array(parts.dropFirst()), method: method, query: query, body: body)
         }
+        // 功能对齐安卓：导入导出 / 批量换 Key / 帧提示词 CRUD / 画布 / 生图 / 提示词 / V1 兼容层。
+        if let parity = parityRoute(parts, method: method, query: query, body: body, request: request) {
+            return parity
+        }
         NSLog("[Douju iOS API] unsupported %@ /%@", method, parts.joined(separator: "/"))
-        return failure(501, "IOS_API_UNAVAILABLE", "此功能的 iOS 本地接口尚未接入")
+        // 安卓端同为 501 桩的功能，用一致的错误码，避免前端误判为接口缺失。
+        return failure(501, "NOT_IMPLEMENTED", "该功能暂未接入（与安卓个人版一致）")
     }
 
     private enum BodyError: Error { case invalid }
@@ -851,7 +886,7 @@ final class LocalAPIStore {
             if kind == "video" {
                 outcome = await ModelProbe.generateVideo(prompt: effectivePrompt, channel: channel, options: body)
             } else {
-                outcome = await ModelProbe.generateImage(prompt: effectivePrompt, channel: channel, ratio: ratio)
+                outcome = await ModelProbe.generateImage(prompt: effectivePrompt, channel: channel, ratio: ratio, options: body)
             }
             switch outcome {
             case .success(let payload):
@@ -864,6 +899,19 @@ final class LocalAPIStore {
                 ])
                 if let url = payload["url"] as? String {
                     self.syncMedia(url, type: kind, project: projectID, name: prompt, board: body["storyboard_id"] as? Int)
+                }
+                // 生图完成后回写角色/场景/道具主图（对齐安卓 ImageProvider）：
+                // 只落 image_generations 的话，角色卡/场景卡/道具卡始终显示“暂无图片”。
+                if kind == "image" {
+                    let savedURL = payload["url"] as? String ?? ""
+                    let savedLocal = payload["local_path"] as? String ?? ""
+                    for (field, entityTable) in [("character_id", "characters"), ("scene_id", "scenes"), ("prop_id", "props")] {
+                        if let entityID = self.intValue(body[field]), entityID > 0 {
+                            self.updateRow(table: entityTable, id: entityID, patch: [
+                                "image_url": savedURL, "local_path": savedLocal, "updated_at": self.timestamp()
+                            ])
+                        }
+                    }
                 }
                 var result = payload
                 result[kind + "_url"] = payload["url"]
@@ -879,15 +927,28 @@ final class LocalAPIStore {
     }
 
     private func generationHistory(query: [URLQueryItem]) -> (Int, Data) {
+        let wantDrama = value("drama_id", query)
+        let wantType = value("type", query)
+        let wantEpisode = value("episode_id", query)
+        let summary = value("summary", query) == "1"
         var rows: [[String: Any]] = []
         for (table, kind) in [("image_generations", "image"), ("video_generations", "video")] {
             for row in (tables[table] ?? []) where row["deleted_at"] == nil {
                 var item = row
+                // 前端按 item.type 渲染类型列；只给 kind 会整列显示成"视频"。
                 item["kind"] = kind
+                item["type"] = row["type"] ?? kind
+                if !wantDrama.isEmpty && String(describing: row["drama_id"] ?? "") != wantDrama { continue }
+                if !wantEpisode.isEmpty && String(describing: row["episode_id"] ?? "") != wantEpisode { continue }
+                if !wantType.isEmpty && (row["type"] as? String ?? kind) != wantType { continue }
                 rows.append(item)
             }
         }
         rows.sort { String(describing: $0["created_at"] ?? "") > String(describing: $1["created_at"] ?? "") }
+        if summary {
+            let running = rows.filter { ["pending", "queued", "processing", "running"].contains($0["status"] as? String ?? "") }.count
+            return success(["running": running, "total": rows.count])
+        }
         return page(rows, query: query)
     }
 
@@ -1174,9 +1235,554 @@ extension LocalAPIStore {
             updateTask(id:task,patch:["status":"completed","progress":100,"result":[kind:saved]])
         } catch { tables = previous;updateTask(id:task,patch:["status":"failed","error":"保存失败"]) }
     }
+
+    // MARK: - 功能对齐安卓（parity）
+
+    /// 在通用 501 之前分派安卓已实现、iOS 原先缺失的路由。返回 nil 表示不归这里处理。
+    private func parityRoute(_ parts: [String], method: String, query: [URLQueryItem],
+                             body: [String: Any], request: URLRequest) -> (Int, Data)? {
+        // 批量换 Key
+        if parts == ["ai-configs", "bulk-update-key"], method == "POST" {
+            return bulkUpdateKey(body)
+        }
+        // 项目导出 / 导入
+        if parts.count == 3, parts[0] == "dramas", parts[2] == "export", method == "GET",
+           let id = Int(parts[1]) { return exportArchive(id) }
+        if parts == ["dramas", "import"], method == "POST" { return importArchive(request, body) }
+        // 导入示例 / 小说导入：安卓同为主力版未开放桩
+        if parts == ["dramas", "import-example"], method == "POST" {
+            return failure(501, "NO_EXAMPLES", "个人版未内置示例项目")
+        }
+        if parts == ["dramas", "import-novel"], method == "POST" {
+            return failure(501, "NOT_IMPLEMENTED", "小说导入暂未接入")
+        }
+        // 帧提示词 CRUD
+        if parts.count == 3, parts[0] == "storyboards", parts[2] == "frame-prompts", method == "GET",
+           let id = Int(parts[1]) { return framePromptsGet(id) }
+        if parts.count == 4, parts[0] == "storyboards", parts[2] == "frame-prompts", method == "PUT",
+           let id = Int(parts[1]) { return framePromptsSave(id, type: parts[3], body: body) }
+        // 分镜前插 / 尾帧关联
+        if parts.count == 3, parts[0] == "storyboards", parts[2] == "insert-before", method == "POST",
+           let anchorID = Int(parts[1]) { return storyboardInsertBefore(anchorID, body) }
+        if parts.count == 3, parts[0] == "storyboards", parts[2] == "link-tail-frame", method == "POST",
+           let id = Int(parts[1]) { return storyboardLinkTail(id, body) }
+        // 画布 /multipart 兼容：模型列表
+        if (parts == ["v1", "models"] || parts == ["media", "models"]), method == "GET" { return v1Models() }
+        if parts == ["v1", "images", "edits"], method == "POST" {
+            return v1OpenAIError(501, "not_implemented", "妙笔图片编辑暂未接入，请使用文生图")
+        }
+        // 角色/场景/道具生图与加库
+        if let gen = parityGeneration(parts, method: method, body: body) { return gen }
+        // 分镜提示词（同步润色走异步任务）
+        if let prompt = parityPrompt(parts, method: method, body: body) { return prompt }
+        // 安卓同为 501 的桩功能：提示词生成/反推/锚点/加库/换图/SD2/超分等
+        if parityStub(parts, method: method) { return failure(501, "NOT_IMPLEMENTED", "该功能暂未接入（与安卓个人版一致）") }
+        return nil
+    }
+
+    private func bulkUpdateKey(_ body: [String: Any]) -> (Int, Data) {
+        guard let key = body["api_key"] as? String, !key.isEmpty else {
+            return failure(400, "BAD_REQUEST", "api_key 为空")
+        }
+        var rows = tables["ai-configs"] ?? []
+        for i in rows.indices where rows[i]["deleted_at"] == nil {
+            // iOS 把密钥存 Keychain，配置表不落明文；这里更新版本号时间戳以触发同步语义。
+            rows[i]["updated_at"] = timestamp()
+        }
+        tables["ai-configs"] = rows
+        persist()
+        // 密钥本身写入 Keychain（复用安全存储，按配置 id 逐个更新）
+        for row in rows where row["deleted_at"] == nil, let id = row["id"] as? Int {
+            let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: "com.douju.ios.ai-configs", kSecAttrAccount as String: String(id)]
+            SecItemDelete(query as CFDictionary)
+            var add = query
+            add[kSecValueData as String] = Data(key.utf8)
+            add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            SecItemAdd(add as CFDictionary, nil)
+        }
+        return success(["updated": true])
+    }
+
+    private func exportArchive(_ id: Int) -> (Int, Data) {
+        guard let drama = (tables["dramas"] ?? []).first(where: { $0["id"] as? Int == id && $0["deleted_at"] == nil }) else {
+            return failure(404, "NOT_FOUND", "项目不存在")
+        }
+        func rows(_ table: String, _ belongs: @escaping ([String: Any]) -> Bool) -> [[String: Any]] {
+            (tables[table] ?? []).filter { $0["deleted_at"] == nil && belongs($0) }
+        }
+        let episodeIDs = rows("episodes") { ($0["drama_id"] as? Int) == id }.compactMap { $0["id"] as? Int }
+        var archive: [String: Any] = [
+            "version": 1, "exported_at": timestamp(), "drama_id": id,
+            "dramas": [drama],
+            "episodes": rows("episodes") { ($0["drama_id"] as? Int) == id },
+            "characters": rows("characters") { ($0["drama_id"] as? Int) == id },
+            "scenes": rows("scenes") { ($0["drama_id"] as? Int) == id },
+            "props": rows("props") { ($0["drama_id"] as? Int) == id },
+            "storyboards": rows("storyboards") { episodeIDs.contains($0["episode_id"] as? Int ?? -1) },
+            "image_generations": rows("image_generations") { ($0["drama_id"] as? Int) == id },
+            "video_generations": rows("video_generations") { ($0["drama_id"] as? Int) == id },
+            "video_merges": rows("video_merges") { ($0["drama_id"] as? Int) == id },
+            "assets": rows("assets") { ($0["drama_id"] as? Int) == id }
+        ]
+        let data = (try? JSONSerialization.data(withJSONObject: archive, options: [.prettyPrinted, .sortedKeys])) ?? Data()
+        return (200, data)
+    }
+
+    private func importArchive(_ request: URLRequest, _ body: [String: Any]) -> (Int, Data) {
+        var archive: [String: Any]? = body.isEmpty ? nil : body
+        if archive == nil {
+            let raw = Self.bodyData(request)
+            if !raw.isEmpty, let object = (try? JSONSerialization.jsonObject(with: raw)) as? [String: Any] {
+                archive = object
+            } else if let form = multipartFileData(request, field: "file"),
+                      let object = (try? JSONSerialization.jsonObject(with: form)) as? [String: Any] {
+                archive = object
+            }
+        }
+        guard let a = archive, let id = (a["drama_id"] as? Int) ?? (a["drama_id"] as? NSNumber).map({ $0.intValue }), id > 0 else {
+            return failure(400, "BAD_REQUEST", "备份文件缺少 drama_id")
+        }
+        if (tables["dramas"] ?? []).contains(where: { $0["id"] as? Int == id && $0["deleted_at"] == nil }) {
+            return failure(409, "IMPORT_CONFLICT", "目标库已存在同 ID 项目（\(id)），请先删除或换备份")
+        }
+        let names = ["dramas", "episodes", "characters", "scenes", "props", "storyboards",
+                     "image_generations", "video_generations", "video_merges", "assets"]
+        for name in names {
+            guard let incoming = a[name] as? [[String: Any]] else { continue }
+            var target = tables[name] ?? []
+            for row in incoming {
+                var item = row
+                if let rowID = item["id"] as? Int, let idx = target.firstIndex(where: { $0["id"] as? Int == rowID }) {
+                    item["deleted_at"] = nil
+                    target[idx] = item
+                } else {
+                    target.append(item)
+                }
+            }
+            tables[name] = target
+        }
+        do {
+            try JSONSerialization.data(withJSONObject: tables).write(to: fileURL, options: .atomic)
+        } catch { return failure(500, "STORE_WRITE_FAILED", "导入保存失败") }
+        return success(["imported": true, "drama_id": id])
+    }
+
+    private func framePromptsGet(_ sid: Int) -> (Int, Data) {
+        let rows = (tables["frame_prompts"] ?? []).filter { $0["storyboard_id"] as? Int == sid }
+        return success(["frame_prompts": rows])
+    }
+
+    private func framePromptsSave(_ sid: Int, type: String, body: [String: Any]) -> (Int, Data) {
+        guard !type.isEmpty else { return failure(400, "BAD_REQUEST", "缺少 frame_type") }
+        var rows = tables["frame_prompts"] ?? []
+        let row: [String: Any] = ["storyboard_id": sid, "frame_type": type,
+            "prompt": body["prompt"] ?? "", "description": body["description"] ?? "",
+            "layout": body["layout"] ?? "", "id": (rows.compactMap { $0["id"] as? Int }.max() ?? 0) + 1,
+            "created_at": timestamp(), "updated_at": timestamp()]
+        if let idx = rows.firstIndex(where: { $0["storyboard_id"] as? Int == sid && $0["frame_type"] as? String == type }) {
+            var merged = row
+            merged["id"] = rows[idx]["id"] ?? row["id"]!
+            merged["created_at"] = rows[idx]["created_at"] ?? timestamp()
+            rows[idx] = merged
+        } else { rows.append(row) }
+        tables["frame_prompts"] = rows
+        persist()
+        return success(row)
+    }
+
+    private func storyboardInsertBefore(_ anchorID: Int, _ body: [String: Any]) -> (Int, Data) {
+        guard let anchor = (tables["storyboards"] ?? []).first(where: { $0["id"] as? Int == anchorID }) else {
+            return failure(404, "NOT_FOUND", "分镜不存在")
+        }
+        let episodeID = anchor["episode_id"] as? Int ?? 0
+        let number = anchor["storyboard_number"] as? Int ?? intValue(anchor["storyboard_number"]) ?? 0
+        var rows = tables["storyboards"] ?? []
+        // 后续分镜编号 +1
+        for i in rows.indices where (rows[i]["episode_id"] as? Int) == episodeID &&
+              (intValue(rows[i]["storyboard_number"]) ?? 0) >= number {
+            var r = rows[i]
+            r["storyboard_number"] = (intValue(r["storyboard_number"]) ?? 0) + 1
+            rows[i] = r
+        }
+        var newRow = body
+        newRow["episode_id"] = episodeID
+        newRow["storyboard_number"] = number
+        newRow["id"] = (rows.compactMap { $0["id"] as? Int }.max() ?? 0) + 1
+        newRow["created_at"] = timestamp()
+        newRow["updated_at"] = timestamp()
+        if newRow["status"] == nil { newRow["status"] = "draft" }
+        rows.append(newRow)
+        tables["storyboards"] = rows
+        persist()
+        return success(newRow)
+    }
+
+    private func storyboardLinkTail(_ id: Int, _ body: [String: Any]) -> (Int, Data) {
+        guard var rows = tables["storyboards"], let idx = rows.firstIndex(where: { $0["id"] as? Int == id }) else {
+            return failure(404, "NOT_FOUND", "分镜不存在")
+        }
+        let imageID = (body["previous_frame_image_id"] as? String ?? body["image_id"] as? String ?? "").trimmingCharacters(in: .whitespaces)
+        let imageURL = (body["previous_frame_image_url"] as? String ?? body["image_url"] as? String ?? "").trimmingCharacters(in: .whitespaces)
+        let localPath = (body["last_frame_local_path"] as? String ?? body["local_path"] as? String ?? "").trimmingCharacters(in: .whitespaces)
+        rows[idx]["link_previous_frame"] = true
+        rows[idx]["last_frame_image_id"] = imageID
+        rows[idx]["last_frame_image_url"] = imageURL
+        rows[idx]["last_frame_local_path"] = localPath
+        rows[idx]["updated_at"] = timestamp()
+        tables["storyboards"] = rows
+        persist()
+        return success(rows[idx])
+    }
+
+    /// 供 Scheme handler 直接调用（画布请求路径无 /api/ 前缀）。
+    func v1ModelsResponse() -> (Int, Data) { v1Models() }
+
+    private func v1Models() -> (Int, Data) {
+        var data: [[String: Any]] = []
+        var seen = Set<String>()
+        for row in (tables["ai-configs"] ?? []).filter({ $0["deleted_at"] == nil && $0["is_active"] as? Bool != false }) {
+            let service = row["service_type"] as? String ?? ""
+            let models = stringList(row["model"])
+            for m in models where !m.isEmpty && !seen.contains(m) {
+                seen.insert(m)
+                data.append(["id": m, "object": "model", "owned_by": row["provider"] as? String ?? service,
+                             "service_type": service, "output_modalities": [modality(of: service)]])
+            }
+        }
+        return (200, (try? JSONSerialization.data(withJSONObject: ["object": "list", "data": data])) ?? Data())
+    }
+
+    private func v1OpenAIError(_ status: Int, _ code: String, _ message: String) -> (Int, Data) {
+        (status, (try? JSONSerialization.data(withJSONObject: ["error": ["message": message, "type": "invalid_request_error", "code": code]])) ?? Data())
+    }
+
+    private func stringList(_ value: Any?) -> [String] {
+        if let list = value as? [String] { return list }
+        if let raw = value as? String {
+            if let arr = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String] { return arr }
+            return raw.isEmpty ? [] : [raw]
+        }
+        return []
+    }
+
+    private func modality(of service: String) -> String {
+        switch service { case "image", "storyboard_image": return "image"; case "video": return "video"; case "tts", "audio": return "audio"; default: return "text" }
+    }
+
+    /// WebKit 可能用 httpBodyStream 传请求体；统一读出原始字节（只读一次）。
+    static func bodyData(_ request: URLRequest) -> Data {
+        if let data = request.httpBody { return data }
+        guard let stream = request.httpBodyStream else { return Data() }
+        stream.open()
+        defer { stream.close() }
+        var buffer = [UInt8](repeating: 0, count: 8192)
+        var data = Data()
+        while stream.hasBytesAvailable {
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            guard count > 0 else { break }
+            data.append(buffer, count: count)
+        }
+        return data
+    }
+
+    private func multipartFileData(_ request: URLRequest, field: String) -> Data? {
+        guard let type = request.value(forHTTPHeaderField: "Content-Type"),
+              type.contains("multipart/form-data"),
+              let boundaryPart = type.split(separator: ";").map({ $0.trimmingCharacters(in: .whitespaces) })
+                  .first(where: { $0.hasPrefix("boundary=") }) else { return nil }
+        let boundary = String(boundaryPart.dropFirst(9))
+        let data = Self.bodyData(request)
+        guard !data.isEmpty else { return nil }
+        let marker = Data("name=\"\(field)\"".utf8)
+        guard let nameRange = data.range(of: marker) else { return nil }
+        // 跳过该分段的头部（Content-Disposition / Content-Type），到空行之后的正文。
+        let remainder = data[nameRange.upperBound...]
+        let bodyStart: Data.Index
+        if let sep = remainder.range(of: Data("\r\n\r\n".utf8)) {
+            bodyStart = sep.upperBound
+        } else if let sep = remainder.range(of: Data("\n\n".utf8)) {
+            bodyStart = sep.upperBound
+        } else {
+            return nil
+        }
+        let bodySlice = data[bodyStart...]
+        var end = bodySlice.endIndex
+        for terminator in [Data("\r\n--\(boundary)".utf8), Data("\n--\(boundary)".utf8)] {
+            if let range = bodySlice.range(of: terminator), range.lowerBound < end {
+                end = range.lowerBound
+            }
+        }
+        let result = Data(bodySlice[bodySlice.startIndex..<end])
+        return result.isEmpty ? nil : result
+    }
+
+    /// 角色/场景/道具生图：组装提示词后复用 createGeneration（异步任务 + 落盘）。
+    private func parityGeneration(_ parts: [String], method: String, body: [String: Any]) -> (Int, Data)? {
+        guard method == "POST" else { return nil }
+        // POST /characters/batch-generate-images
+        if parts == ["characters", "batch-generate-images"] {
+            let ids = intArray(body["character_ids"])
+            guard !ids.isEmpty else { return failure(400, "BAD_REQUEST", "character_ids 为空") }
+            var out: [[String: Any]] = []
+            for cid in ids {
+                guard let c = (tables["characters"] ?? []).first(where: { $0["id"] as? Int == cid }) else {
+                    out.append(["character_id": cid, "error": "角色不存在"]); continue
+                }
+                var gen = generationBody(from: c, table: "characters", id: cid, body: body)
+                let result = createGeneration(table: "image_generations", kind: "image", body: gen)
+                // 与安卓一致：数组每项就是生成记录本体（含 id / task_id / status），不套 success 外壳。
+                if let envelope = parseEnvelope(result.1), let row = envelope["data"] as? [String: Any] {
+                    out.append(row)
+                } else {
+                    let message = ((parseEnvelope(result.1)?["error"] as? [String: Any])?["message"] as? String) ?? "生成失败"
+                    out.append(["character_id": cid, "error": message])
+                }
+            }
+            return success(out)
+        }
+        // POST /characters/:id/generate-image
+        if parts.count == 3, parts[0] == "characters", parts[2] == "generate-image", let id = Int(parts[1]) {
+            guard let c = (tables["characters"] ?? []).first(where: { $0["id"] as? Int == id }) else {
+                return failure(404, "NOT_FOUND", "角色不存在")
+            }
+            let gen = generationBody(from: c, table: "characters", id: id, body: body)
+            return createGeneration(table: "image_generations", kind: "image", body: gen)
+        }
+        // POST /props/:id/generate
+        if parts.count == 3, parts[0] == "props", parts[2] == "generate", let id = Int(parts[1]) {
+            guard let p = (tables["props"] ?? []).first(where: { $0["id"] as? Int == id }) else {
+                return failure(404, "NOT_FOUND", "道具不存在")
+            }
+            let fourView = body["four_view"] as? Bool == true
+            var prompt = (p["prompt"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if prompt.isEmpty {
+                let desc = p["description"] as? String ?? ""
+                prompt = (p["name"] as? String ?? "道具") + (desc.isEmpty ? "" : "，" + desc)
+            }
+            prompt += fourView ? "，四视图（正面/侧面/背面/顶部），纯色无缝背景，单品，无人物，无文字"
+                               : "，单品特写，纯色无缝背景，无人物，无文字"
+            var gen = generationBody(from: p, table: "props", id: id, body: body)
+            gen["prompt"] = prompt
+            return createGeneration(table: "image_generations", kind: "image", body: gen)
+        }
+        // POST /scenes/generate-image
+        if parts == ["scenes", "generate-image"] {
+            let sceneID = intValue(body["scene_id"]) ?? intValue(body["id"]) ?? 0
+            let scene = sceneID > 0 ? (tables["scenes"] ?? []).first(where: { $0["id"] as? Int == sceneID }) : nil
+            let prompt = (body["prompt"] as? String ?? scene?["prompt"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !prompt.isEmpty else { return failure(400, "BAD_REQUEST", "提示词为空") }
+            var gen = generationBody(from: scene ?? [:], table: "scenes", id: sceneID, body: body)
+            gen["prompt"] = prompt
+            return createGeneration(table: "image_generations", kind: "image", body: gen)
+        }
+        // POST /scenes/:id/generate-image（安卓同名路由，前端可能不直接用但需对齐）
+        if parts.count == 3, parts[0] == "scenes", parts[2] == "generate-image", let id = Int(parts[1]) {
+            guard let s = (tables["scenes"] ?? []).first(where: { $0["id"] as? Int == id }) else {
+                return failure(404, "NOT_FOUND", "场景不存在")
+            }
+            let prompt = (body["prompt"] as? String ?? s["prompt"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !prompt.isEmpty else { return failure(400, "BAD_REQUEST", "提示词为空") }
+            var gen = generationBody(from: s, table: "scenes", id: id, body: body)
+            gen["prompt"] = prompt
+            return createGeneration(table: "image_generations", kind: "image", body: gen)
+        }
+        // POST /scenes/:id/generate-four-view-image
+        if parts.count == 3, parts[0] == "scenes", parts[2] == "generate-four-view-image", let id = Int(parts[1]) {
+            guard let s = (tables["scenes"] ?? []).first(where: { $0["id"] as? Int == id }) else {
+                return failure(404, "NOT_FOUND", "场景不存在")
+            }
+            var gen = generationBody(from: s, table: "scenes", id: id, body: body)
+            let base = entityPrompt(s, style: body["style"] as? String ?? "")
+            gen["prompt"] = base.isEmpty ? "场景四视图" : base + "，四视图（正面/侧面/背面/全景）"
+            return createGeneration(table: "image_generations", kind: "image", body: gen)
+        }
+        return nil
+    }
+
+    private func generationBody(from entity: [String: Any], table: String, id: Int, body: [String: Any]) -> [String: Any] {
+        var gen: [String: Any] = [:]
+        if let did = entity["drama_id"] { gen["drama_id"] = did }
+        gen["\(table == "characters" ? "character" : table == "scenes" ? "scene" : "prop")_id"] = id
+        gen["prompt"] = entityPrompt(entity, style: body["style"] as? String ?? "")
+        if let model = body["model"] as? String, !model.isEmpty { gen["model"] = model }
+        if let ref = entity["image_url"] as? String, !ref.isEmpty { gen["reference_images"] = [ref] }
+        return gen
+    }
+
+    private func entityPrompt(_ entity: [String: Any], style: String) -> String {
+        var p = (entity["polished_prompt"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if p.isEmpty { p = (entity["appearance"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+        if p.isEmpty { p = (entity["description"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+        if p.isEmpty { p = (entity["prompt"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+        if p.isEmpty { p = (entity["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+        if !style.isEmpty { p = p.isEmpty ? style : p + "，" + style }
+        return p
+    }
+
+    /// 分镜提示词：润色/万能分段/首尾帧/批量推断。用异步任务 + task_id，与安卓一致。
+    private func parityPrompt(_ parts: [String], method: String, body: [String: Any]) -> (Int, Data)? {
+        guard method == "POST" else { return nil }
+        // 帧提示词生成：POST /storyboards/:id/frame-prompt
+        if parts.count == 3, parts[0] == "storyboards", parts[2] == "frame-prompt", let sid = Int(parts[1]) {
+            guard (tables["storyboards"] ?? []).contains(where: { $0["id"] as? Int == sid }) else {
+                return failure(404, "NOT_FOUND", "分镜不存在")
+            }
+            let type = (body["frame_type"] as? String == "last") ? "last" : "first"
+            let task = createTask(resourceID: String(sid), kind: "frame_prompt", message: "正在生成帧提示词")
+            guard let tid = task["id"] as? String else { return failure(500, "TASK_FAILED", "任务创建失败") }
+            Task { [weak self] in
+                guard let self else { return }
+                guard let ch = self.textChannel() else {
+                    self.updateTask(id: tid, patch: ["status": "failed", "error": "请先启用文本模型"]); return
+                }
+                let instruction = "你是专业分镜图像提示词专家，生成\(type == "last" ? "尾帧" : "首帧")图像提示词。只返回 JSON：{\"prompt\":\"完整中文提示词\",\"description\":\"简述\"}。"
+                let payload: [String: Any] = ["image_prompt": self.storyboardField(sid, "image_prompt"),
+                    "title": self.storyboardField(sid, "title"), "description": self.storyboardField(sid, "description")]
+                do {
+                    let content = try JSONSerialization.data(withJSONObject: payload)
+                    let rows = try await ModelProbe.extract(channel: ch, instruction: instruction, input: content)
+                    guard let row = rows.first, let prompt = row["prompt"] as? String, !prompt.isEmpty else {
+                        self.updateTask(id: tid, patch: ["status": "failed", "error": "模型未返回 prompt"]); return
+                    }
+                    _ = self.framePromptsSave(sid, type: type, body: ["prompt": prompt, "description": row["description"] ?? ""])
+                    let single: [String: Any] = ["prompt": prompt, "description": row["description"] ?? "", "frame_type": type]
+                    // 前端从 task.result.response.single_frame 取结果（与安卓任务结构一致）。
+                    self.updateTask(id: tid, patch: ["status": "completed", "progress": 100,
+                        "result": ["response": ["single_frame": single]]])
+                } catch {
+                    self.updateTask(id: tid, patch: ["status": "failed", "error": "帧提示词生成失败，请检查模型"])
+                }
+            }
+            return success(["task_id": tid])
+        }
+        // 同步润色 / 万能分段：用 task 承载，完成后写回分镜字段
+        if parts.count == 3, parts[0] == "storyboards", let sid = Int(parts[1]),
+           parts[2] == "polish-prompt" || parts[2] == "universal-segment-prompt" {
+            let universal = parts[2] == "universal-segment-prompt"
+            let task = createTask(resourceID: String(sid), kind: parts[2], message: "正在生成提示词")
+            guard let tid = task["id"] as? String else { return failure(500, "TASK_FAILED", "任务创建失败") }
+            Task { [weak self] in
+                guard let self else { return }
+                guard let ch = self.textChannel() else {
+                    self.updateTask(id: tid, patch: ["status": "failed", "error": "请先启用文本模型"]); return
+                }
+                let promptSource = universal ? self.storyboardField(sid, "universal_segment_text") : self.storyboardField(sid, "image_prompt")
+                let instruction = universal
+                    ? "用中文为多参考视频写主提示词，直接输出提示词正文，不要解释或 JSON。"
+                    : "你是专业影视分镜提示词润色师。保持事实人物场景时长对白不变，只提升画面描述专业度。直接输出润色后的完整提示词，不要解释、JSON 或 markdown。"
+                let payload: [String: Any] = ["title": self.storyboardField(sid, "title"),
+                    "draft": promptSource, "description": self.storyboardField(sid, "description")]
+                do {
+                    let content = try JSONSerialization.data(withJSONObject: payload)
+                    let rows = try await ModelProbe.extract(channel: ch, instruction: instruction, input: content)
+                    let text = rows.first?["prompt"] as? String ?? ""
+                    if text.count < 10 { self.updateTask(id: tid, patch: ["status": "failed", "error": "AI 返回内容过短"]); return }
+                    if universal {
+                        self.updateRow(table: "storyboards", id: sid, patch: ["universal_segment_text": text])
+                        self.updateTask(id: tid, patch: ["status": "completed", "progress": 100, "result": ["universal_segment_text": text]])
+                    } else {
+                        self.updateRow(table: "storyboards", id: sid, patch: ["image_prompt": text, "polished_prompt": text])
+                        self.updateTask(id: tid, patch: ["status": "completed", "progress": 100, "result": ["polished_prompt": text]])
+                    }
+                } catch {
+                    self.updateTask(id: tid, patch: ["status": "failed", "error": "提示词生成失败，请检查模型"])
+                }
+            }
+            return success(["task_id": tid])
+        }
+        // 批量参数推断：POST /storyboards/batch-infer-params
+        if parts == ["storyboards", "batch-infer-params"] {
+            guard let eid = intValue(body["episode_id"]), eid > 0 else { return failure(400, "BAD_REQUEST", "episode_id 必填") }
+            let task = createTask(resourceID: String(eid), kind: "batch_infer_params", message: "正在推断镜头参数")
+            guard let tid = task["id"] as? String else { return failure(500, "TASK_FAILED", "任务创建失败") }
+            Task { [weak self] in
+                guard let self else { return }
+                guard let ch = self.textChannel() else {
+                    self.updateTask(id: tid, patch: ["status": "failed", "error": "请先启用文本模型"]); return
+                }
+                self.lock.lock()
+                let boards = self.tables["storyboards"] ?? []
+                let list = boards.filter { self.intValue($0["episode_id"]) == eid && $0["deleted_at"] == nil }
+                self.lock.unlock()
+                guard !list.isEmpty else {
+                    self.updateTask(id: tid, patch: ["status": "completed", "progress": 100, "result": ["updated": 0]])
+                    return
+                }
+                let instruction = "你是专业分镜师。为每个镜头判断四参数，返回 JSON 数组：[{\"index\":0,\"shot_type\":\"中景\",\"angle\":\"平视\",\"movement\":\"static\",\"duration\":5}]，不要解释。"
+                let payload: [[String: Any]] = list.enumerated().map { ["index": $0.offset, "title": $0.element["title"] ?? "", "description": $0.element["description"] ?? ""] }
+                do {
+                    let content = try JSONSerialization.data(withJSONObject: payload)
+                    let rows = try await ModelProbe.extract(channel: ch, instruction: instruction, input: content)
+                    var updated = 0
+                    for row in rows {
+                        guard let idx = intValue(row["index"]), idx >= 0, idx < list.count, let sid = list[idx]["id"] as? Int else { continue }
+                        self.updateRow(table: "storyboards", id: sid, patch: [
+                            "shot_type": row["shot_type"] ?? "", "angle": row["angle"] ?? "",
+                            "movement": row["movement"] ?? "", "duration": row["duration"] ?? 5])
+                        updated += 1
+                    }
+                    self.updateTask(id: tid, patch: ["status": "completed", "progress": 100, "result": ["updated": updated]])
+                } catch {
+                    self.updateTask(id: tid, patch: ["status": "failed", "error": "参数推断失败"])
+                }
+            }
+            return success(["task_id": tid])
+        }
+        return nil
+    }
+
+    private func storyboardField(_ sid: Int, _ field: String) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return (tables["storyboards"] ?? []).first(where: { $0["id"] as? Int == sid })?[field] as? String ?? ""
+    }
+
+    /// 安卓个人版同为 501 的功能：统一错误码，视为已对齐。
+    private func parityStub(_ parts: [String], method: String) -> Bool {
+        guard let first = parts.first else { return false }
+        let stubPrefixes = ["characters", "scenes", "props"]
+        if stubPrefixes.contains(first), parts.count >= 3 {
+            let action = parts[2]
+            if ["generate-prompt", "extract-from-image", "extract-anchors", "add-to-library",
+                "add-to-material-library", "sd2-certify", "sd2-certify/refresh", "sd2-voice-refresh",
+                "sd2-voice-upload", "image"].contains(action) { return true }
+        }
+        if first == "characters", parts.count >= 3, parts[2] == "add-to-team-library" { return true }
+        if first == "scenes", parts.count >= 3, ["add-to-team-library", "generate-prompt", "extract-from-image", "add-to-library", "add-to-material-library"].contains(parts[2]) { return true }
+        if first == "storyboards", parts.count >= 3 {
+            let a = parts[2]
+            if ["upscale", "rebuild-video-prompt", "regenerate-layout-description", "split-by-audio"].contains(a) { return true }
+        }
+        if first == "episodes", parts.count >= 4, parts[3] == "characters", parts.last == "extract" { return true }
+        return false
+    }
+
+    private func intValue(_ value: Any?) -> Int? {
+        if let i = value as? Int { return i }
+        if let n = value as? NSNumber { return n.intValue }
+        if let s = value as? String { return Int(s) }
+        return nil
+    }
+
+    private func intArray(_ value: Any?) -> [Int] {
+        guard let list = value as? [Any] else { return [] }
+        return list.compactMap { intValue($0) }
+    }
+
+    private func parseEnvelope(_ data: Data) -> [String: Any]? {
+        (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    }
 }
 
 extension LocalAPIStore {
+    /// 供同步提示词代理读取本集剧本（同类文件内可访问 private tables）。
+    func episodeScript(_ episodeID: Int) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return (tables["episodes"]?.first { $0["id"] as? Int == episodeID && $0["deleted_at"] == nil }?["script_content"] as? String) ?? ""
+    }
+
     func compositionInputs(_ id: Int) -> (project: Int, clips: [String], captions: [String], voices: [[String]])? {
         lock.lock()
         defer { lock.unlock() }

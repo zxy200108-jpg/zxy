@@ -14,6 +14,22 @@ workflows:
           command -v xcodegen >/dev/null || brew install xcodegen
           cd "$CM_BUILD_DIR/ios"
           xcodegen generate
+      - name: Pick an available iPhone simulator
+        script: |
+          echo "CM_SIM_NAME=$(xcrun simctl list devices available | grep -E 'iPhone' | head -1 | sed -E 's/.*(iPhone[^(]*[^ ]) \(.*/\1/' | xargs)" >> "$CM_ENV"
+      - name: Run unit tests (auto regression)
+        script: |
+          set -euo pipefail
+          xcodebuild test \
+            -project "$CM_BUILD_DIR/$XCODE_PROJECT" \
+            -scheme "$XCODE_SCHEME" \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination "platform=iOS Simulator,name=$CM_SIM_NAME" \
+            -derivedDataPath "$CM_BUILD_DIR/build-test" \
+            -only-testing:DoujuIOSTests \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            test
       - name: Build unsigned iOS app
         script: |
           set -euo pipefail

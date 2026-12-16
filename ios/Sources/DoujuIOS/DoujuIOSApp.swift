@@ -4,6 +4,7 @@ import WebKit
 @main
 struct DoujuIOSApp: App {
     @State private var showsVideoExport = false
+    @State private var showsSelfTest = false
 
     var body: some Scene {
         WindowGroup {
@@ -11,9 +12,15 @@ struct DoujuIOSApp: App {
                 DoujuWebView()
                     .ignoresSafeArea(.container, edges: [.bottom])
                     .toolbar {
+                        // 长按 2 秒进入隐藏自检入口，正常界面不额外露出调试按钮。
                         Button("视频合成") { showsVideoExport = true }
+                            .accessibilityLabel("视频合成（长按进入自检）")
+                            .onLongPressGesture(minimumDuration: 2) { showsSelfTest = true }
                     }
                     .sheet(isPresented: $showsVideoExport) { VideoExportView() }
+                    .sheet(isPresented: $showsSelfTest) {
+                        SelfTestView(onDismiss: { showsSelfTest = false })
+                    }
             }
         }
     }
@@ -39,6 +46,8 @@ private struct DoujuWebView: UIViewRepresentable {
             }, true);
             """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         let view = WKWebView(frame: .zero, configuration: configuration)
+        view.accessibilityIdentifier = "douju.webview"
+        view.isAccessibilityElement = true
         context.coordinator.webView = view
         view.scrollView.contentInsetAdjustmentBehavior = .never
         view.load(URLRequest(url: URL(string: "douju://app/index.html")!))
@@ -107,6 +116,49 @@ private final class DoujuSchemeHandler: NSObject, WKURLSchemeHandler {
                 let result = await ModelProbe.discover(request)
                 guard let self, self.probes.removeValue(forKey: id) != nil, !Task.isCancelled else { return }
                 self.finish(urlSchemeTask, status: result.0, body: result.1, mime: "application/json")
+            }
+            return
+        }
+        // 分镜 NDJSON 流式接口：一次性生成后拆帧回传，前端 getReader() 可解析。
+        if urlSchemeTask.request.httpMethod == "POST", StreamProxy.handles(url.path) {
+            let streamStore = apiStore
+            let id = ObjectIdentifier(urlSchemeTask as AnyObject)
+            probes[id] = Task { @MainActor [weak self] in
+                let result = await StreamProxy.generate(request: urlSchemeTask.request, store: streamStore)
+                guard let self, self.probes.removeValue(forKey: id) != nil, !Task.isCancelled else { return }
+                self.finish(urlSchemeTask, status: result.0, body: result.1, mime: "application/x-ndjson")
+            }
+            return
+        }
+        // 同步润色/万能分段：必须同步返回文本字段（前端直接读 polished_prompt）。
+        if urlSchemeTask.request.httpMethod == "POST", PromptSyncProxy.handles(url.path) {
+            let syncStore = apiStore
+            let id = ObjectIdentifier(urlSchemeTask as AnyObject)
+            probes[id] = Task { @MainActor [weak self] in
+                let result = await PromptSyncProxy.handle(request: urlSchemeTask.request, store: syncStore)
+                guard let self, self.probes.removeValue(forKey: id) != nil, !Task.isCancelled else { return }
+                self.finish(urlSchemeTask, status: result.0, body: result.1, mime: "application/json")
+            }
+            return
+        }
+        // 妙笔画布的 OpenAI 兼容层：/v1/* 无 /api/ 前缀，需单独分派。
+        if url.path.hasPrefix("/v1/") {
+            if url.path == "/v1/models" && urlSchemeTask.request.httpMethod != "POST" {
+                let result = apiStore.v1ModelsResponse()
+                finish(urlSchemeTask, status: result.0, body: result.1, mime: "application/json")
+                return
+            }
+            let id = ObjectIdentifier(urlSchemeTask as AnyObject)
+            let v1Store = apiStore
+            probes[id] = Task { @MainActor [weak self] in
+                let result = await V1Proxy.handle(urlSchemeTask.request, store: v1Store)
+                guard let self, self.probes.removeValue(forKey: id) != nil, !Task.isCancelled else { return }
+                if let result {
+                    self.finish(urlSchemeTask, status: result.0, body: result.1, mime: "application/json")
+                } else {
+                    let body = Data("{\"error\":{\"message\":\"接口不存在\",\"type\":\"invalid_request_error\",\"code\":\"not_found\"}}".utf8)
+                    self.finish(urlSchemeTask, status: 404, body: body, mime: "application/json")
+                }
             }
             return
         }

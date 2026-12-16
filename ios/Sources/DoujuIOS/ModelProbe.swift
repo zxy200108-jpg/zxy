@@ -5,7 +5,7 @@ enum ModelProbe {
     static func generateStory(_ body: [String: Any], channel: LocalAPIStore.TextChannel?) async -> (Int, Data) {
         let premise = (body["premise"] as? String ?? body["prompt"] as? String ?? body["text"] as? String ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        let count = body["episode_count"] as? Int ?? 1
+        let count = max(1, body["episode_count"] as? Int ?? 1)
         guard !premise.isEmpty, (1...12).contains(count) else {
             return failure(400, "BAD_REQUEST", "请输入故事梗概，分集数应为 1 至 12")
         }
@@ -14,40 +14,121 @@ enum ModelProbe {
             return failure(400, "CHANNEL_REQUIRED", "请先配置启用的 HTTPS 文本模型")
         }
         let versioned = base.path.isEmpty || base.path == "/" ? base.appendingPathComponent("v1") : base
-        var upstream = URLRequest(url: versioned.appendingPathComponent("chat/completions"), timeoutInterval: 90)
-        upstream.httpMethod = "POST"
-        upstream.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if !channel.key.isEmpty { upstream.setValue("Bearer " + channel.key, forHTTPHeaderField: "Authorization") }
-        let system = "你是短剧编剧。请生成 \(count) 集连续的中文剧本。仅返回 JSON 数组，每项包含整数 episode、标题 title 和正文 content。episode 从 1 连续编号。"
         let style = body["style"] as? String ?? body["genre"] as? String ?? ""
-        let input = ["故事梗概：" + premise, "风格：" + style].joined(separator: "\n")
-        upstream.httpBody = try? JSONSerialization.data(withJSONObject: [
-            "model": channel.model, "messages": [["role": "system", "content": system], ["role": "user", "content": input]]
-        ])
-        let session = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
-        defer { session.finishTasksAndInvalidate() }
-        do {
+        let sys = "你是专业编剧。根据故事梗概创作 \(count) 集完整短片剧本，用中文写作；每集约 800 字，多集前后衔接，每集有起承转合和结尾悬念。返回纯 JSON 数组，元素为 {\"episode\":1,\"title\":\"标题\",\"content\":\"剧本正文\"}，不要 markdown 代码块或解释。"
+        var user = "故事梗概：" + premise
+        if !style.isEmpty { user += "\n故事风格：" + style }
+        user += "\n生成集数：\(count) 集"
+
+        // 六级加固 1/2/3：max_tokens 随集数放大、温度 0.8、先试 JSON 模式。
+        let maxTokens = max(8000, count * 3000 + 2000)
+        func call(jsonMode: Bool, budget: Int) async throws -> String {
+            var upstream = URLRequest(url: versioned.appendingPathComponent("chat/completions"), timeoutInterval: 120)
+            upstream.httpMethod = "POST"
+            upstream.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            if !channel.key.isEmpty { upstream.setValue("Bearer " + channel.key, forHTTPHeaderField: "Authorization") }
+            var payload: [String: Any] = ["model": channel.model, "temperature": 0.8, "max_tokens": budget,
+                "messages": [["role": "system", "content": sys], ["role": "user", "content": user]]]
+            if jsonMode { payload["response_format"] = ["type": "json_object"] }
+            upstream.httpBody = try JSONSerialization.data(withJSONObject: payload)
+            let session = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
+            defer { session.finishTasksAndInvalidate() }
             let (data, response) = try await session.data(for: upstream)
             guard let code = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(code) else {
-                return failure(502, "GENERATION_FAILED", "文本服务拒绝了生成请求")
+                throw upstreamError(code: (response as? HTTPURLResponse)?.statusCode ?? 0)
             }
-            guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+            guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let choices = object["choices"] as? [[String: Any]],
                   let message = choices.first?["message"] as? [String: Any],
-                  let text = message["content"] as? String,
-                  let episodes = try JSONSerialization.jsonObject(with: Data(cleanJSON(text).utf8)) as? [[String: Any]],
-                  episodes.count == count else { return failure(502, "INVALID_STORY", "模型没有返回完整的剧本数组") }
-            for (index, episode) in episodes.enumerated() {
-                guard episode["episode"] as? Int == index + 1,
-                      let title = episode["title"] as? String, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                      let content = episode["content"] as? String, !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                    return failure(502, "INVALID_STORY", "模型返回了缺少标题、内容或编号的分集")
-                }
+                  let text = message["content"] as? String else { throw upstreamError(code: 502) }
+            return text
+        }
+
+        // 解析：围栏清洗 → 找 [ / { 边界 → 数组或包一层的数组字段。
+        func parse(_ text: String) -> [[String: Any]]? {
+            let cleaned = cleanJSON(text)
+            var candidate = cleaned
+            if let start = cleaned.firstIndex(of: "["), let end = cleaned.lastIndex(of: "]"), start < end {
+                candidate = String(cleaned[start...end])
+            } else if let start = cleaned.firstIndex(of: "{"), let end = cleaned.lastIndex(of: "}"), start < end {
+                candidate = String(cleaned[start...end])
             }
-            return encode(200, ["success": true, "data": ["episodes": episodes]])
+            guard let data = candidate.data(using: .utf8),
+                  let any = try? JSONSerialization.jsonObject(with: data) else { return nil }
+            if let array = any as? [[String: Any]] { return array }
+            if let object = any as? [String: Any] {
+                for value in object.values { if let array = value as? [[String: Any]] { return array } }
+            }
+            return nil
+        }
+
+        func normalize(_ raw: [[String: Any]]) -> [[String: Any]] {
+            var result: [[String: Any]] = []
+            for (i, ep) in raw.enumerated() {
+                var number = ep["episode"] as? Int ?? i + 1
+                if let ns = ep["episode"] as? NSNumber, !(ep["episode"] is Int) { number = ns.intValue }
+                let title = ((ep["title"] as? String) ?? "第\(number)集").trimmingCharacters(in: .whitespacesAndNewlines)
+                let content = ((ep["content"] as? String) ?? (ep["script"] as? String) ?? (ep["text"] as? String) ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if content.isEmpty { continue } // 集数容错：缺内容的跳过，不整条失败
+                result.append(["episode": number, "title": title.isEmpty ? "第\(number)集" : title, "content": content])
+            }
+            return result
+        }
+
+        do {
+            var text: String
+            do {
+                text = try await call(jsonMode: true, budget: maxTokens)
+            } catch {
+                // JSON 模式被 400/422 拒绝 → 降级到普通模式
+                text = try await call(jsonMode: false, budget: maxTokens)
+            }
+            var normalized = parse(text).map(normalize) ?? []
+            // 加固 5：空 content（推理模型把预算耗在思考上）→ 放大 3 倍预算重试一次。
+            if normalized.isEmpty {
+                let retry = try await call(jsonMode: false, budget: maxTokens * 3)
+                normalized = parse(retry).map(normalize) ?? []
+            }
+            // 加固 6：全空则原文兜底成 1 集，绝不返回失败。
+            if normalized.isEmpty {
+                normalized = [["episode": 1, "title": "第1集", "content": cleanJSON(text).trimmingCharacters(in: .whitespacesAndNewlines)]]
+            }
+            return encode(200, ["success": true, "data": ["episodes": normalized]])
         } catch {
             return failure(502, "GENERATION_FAILED", "文本生成失败、超时或返回格式无效")
         }
+    }
+
+    private struct UpstreamStatus: Error { let code: Int }
+    private static func upstreamError(code: Int) -> UpstreamStatus { UpstreamStatus(code: code) }
+
+    /// 通用文本补全（提示词润色/流式代理复用）：返回模型正文，不解析 JSON。
+    static func completeText(system: String, user: String, channel: LocalAPIStore.TextChannel,
+                             maxTokens: Int = 8000, temperature: Double = 0.5) async throws -> String {
+        guard let base = URL(string: channel.base), base.scheme == "https", base.host != nil else {
+            throw upstreamError(code: 400)
+        }
+        let root = base.path.isEmpty || base.path == "/" ? base.appendingPathComponent("v1") : base
+        var request = URLRequest(url: root.appendingPathComponent("chat/completions"), timeoutInterval: 120)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if !channel.key.isEmpty { request.setValue("Bearer " + channel.key, forHTTPHeaderField: "Authorization") }
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["model": channel.model,
+            "temperature": temperature, "max_tokens": maxTokens,
+            "messages": [["role": "system", "content": system], ["role": "user", "content": user]]] as [String: Any])
+        let session = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        let (data, response) = try await session.data(for: request)
+        guard let code = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(code) else {
+            throw upstreamError(code: code)
+        }
+        guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let choices = json["choices"] as? [[String: Any]],
+              let text = (choices.first?["message"] as? [String: Any])?["content"] as? String else {
+            throw upstreamError(code: 502)
+        }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     enum ImageOutcome {
@@ -55,20 +136,43 @@ enum ModelProbe {
         case failure(String)
     }
 
-    /// 图片生成走 OpenAI 兼容的 /v1/images/generations；返回 url 或落盘的 b64。
-    static func generateImage(prompt: String, channel: LocalAPIStore.TextChannel, ratio: String = "") async -> ImageOutcome {
+    /// 图片生成走 OpenAI 兼容的 /images/generations；返回 url 或落盘的 b64。
+    /// options 透传参考图（image）、negative_prompt、quality、size —— 与安卓 ImageProvider 对齐。
+    static func generateImage(prompt: String, channel: LocalAPIStore.TextChannel, ratio: String = "",
+                              options: [String: Any] = [:]) async -> ImageOutcome {
         guard let base = URL(string: channel.base), base.scheme == "https", base.host != nil,
               base.user == nil, base.password == nil, base.query == nil, base.fragment == nil else {
             return .failure("图片渠道地址无效，请使用 HTTPS 地址")
         }
         let versioned = base.path.isEmpty || base.path == "/" ? base.appendingPathComponent("v1") : base
-        var upstream = URLRequest(url: versioned.appendingPathComponent("images/generations"), timeoutInterval: 120)
+        let customEndpoint = (channel.endpoint ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let target: URL
+        if customEndpoint.isEmpty {
+            target = versioned.appendingPathComponent("images/generations")
+        } else if customEndpoint.contains("://") {
+            guard let explicit = URL(string: customEndpoint), explicit.scheme == "https" else {
+                return .failure("图片端点地址无效")
+            }
+            target = explicit
+        } else {
+            target = base.appendingPathComponent(customEndpoint.trimmingCharacters(in: CharacterSet(charactersIn: "/")))
+        }
+        var upstream = URLRequest(url: target, timeoutInterval: 120)
         upstream.httpMethod = "POST"
         upstream.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if !channel.key.isEmpty { upstream.setValue("Bearer " + channel.key, forHTTPHeaderField: "Authorization") }
         var body: [String: Any] = ["model": channel.model, "prompt": prompt, "n": 1, "response_format": "url"]
         if let size = ["16:9":"1536x864", "9:16":"864x1536", "1:1":"1024x1024", "4:3":"1280x960", "3:4":"960x1280"][ratio] {
             body["size"] = size
+        }
+        if let size = options["size"] as? String, !size.isEmpty { body["size"] = size }
+        if let quality = options["quality"] as? String, !quality.isEmpty { body["quality"] = quality }
+        if let negative = options["negative_prompt"] as? String, !negative.isEmpty { body["negative_prompt"] = negative }
+        if let refs = options["reference_images"] as? [String] {
+            let images = refs.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && $0 != "null" }
+            if !images.isEmpty { body["image"] = images }
+        } else if let ref = options["reference_images"] as? String, !ref.isEmpty, ref != "null" {
+            body["image"] = [ref]
         }
         upstream.httpBody = try? JSONSerialization.data(withJSONObject: body)
         let session = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
@@ -113,7 +217,12 @@ enum ModelProbe {
         }
         let platformRoute = request.url?.path == "/api/v1/platform-tools"
         let action = platformRoute ? body["action"] as? String ?? "" : "discover"
-        let protocolName = config["protocol"] as? String ?? "chat"
+        var protocolName = (config["api_protocol"] as? String) ?? (config["protocol"] as? String) ?? ""
+        if protocolName.isEmpty || protocolName == "auto" {
+            let lowered = base.lowercased()
+            protocolName = lowered.contains("anthropic") ? "anthropic"
+                : lowered.contains("generativelanguage") ? "gemini" : "chat"
+        }
         let key = config["api_key"] as? String ?? config["key"] as? String ?? ""
         var path = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         if path.hasSuffix("/models") { path = String(path.dropLast(7)) }
