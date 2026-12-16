@@ -1,7 +1,5 @@
 name: Build Douju iOS
 on:
-  push:
-    branches: [douju-ios-cloud-20261216]
   workflow_dispatch:
 permissions:
   contents: read
