@@ -144,8 +144,9 @@ enum ModelProbe {
         let session = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
         let (data, response) = try await session.data(for: request)
-        guard let code = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(code) else {
-            throw upstreamError(code: code)
+        let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(statusCode) else {
+            throw upstreamError(code: statusCode)
         }
         guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let choices = json["choices"] as? [[String: Any]],
