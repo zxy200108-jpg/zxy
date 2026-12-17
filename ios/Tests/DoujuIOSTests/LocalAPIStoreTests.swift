@@ -35,6 +35,16 @@ final class LocalAPIStoreTests: XCTestCase {
         XCTAssertTrue(notWired.isEmpty, "仍有以下路由未接入：\n" + notWired.map { $0.name }.joined(separator: "、"))
     }
 
+    func testParseJSONArrayHandlesWrappedAndPrefixedOutput() {
+        // 模型常带 markdown 围栏、解释文字或包一层对象；宽松解析都应取出数组，
+        // 否则提取任务会在解析阶段整批失败（前端却可能仍提示成功）。
+        XCTAssertEqual(ModelProbe.parseJSONArray("```json\n[{\"name\":\"A\"}]\n```")?.count, 1)
+        XCTAssertEqual(ModelProbe.parseJSONArray("好的，以下是提取结果：\n[{\"name\":\"A\"},{\"name\":\"B\"}]\n希望有帮助")?.count, 2)
+        XCTAssertEqual(ModelProbe.parseJSONArray("{\"characters\":[{\"name\":\"A\"}]}")?.count, 1)
+        XCTAssertEqual(ModelProbe.parseJSONArray("{\"name\":\"A\"}")?.count, 1)
+        XCTAssertNil(ModelProbe.parseJSONArray("完全无法解析的文本"))
+    }
+
     func testReportIsReadable() {
         let results = SelfTestKit.run()
         let report = SelfTestKit.report(results)

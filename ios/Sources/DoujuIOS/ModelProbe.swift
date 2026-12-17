@@ -2,10 +2,17 @@ import Foundation
 import CryptoKit
 
 enum ModelProbe {
+    private static func flexibleInt(_ value: Any?) -> Int? {
+        if let i = value as? Int { return i }
+        if let n = value as? NSNumber { return n.intValue }
+        if let s = value as? String { return Int(s.trimmingCharacters(in: .whitespaces)) }
+        return nil
+    }
+
     static func generateStory(_ body: [String: Any], channel: LocalAPIStore.TextChannel?) async -> (Int, Data) {
         let premise = (body["premise"] as? String ?? body["prompt"] as? String ?? body["text"] as? String ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        let count = max(1, body["episode_count"] as? Int ?? 1)
+        let count = min(12, max(1, flexibleInt(body["episode_count"]) ?? 1))
         guard !premise.isEmpty, (1...12).contains(count) else {
             return failure(400, "BAD_REQUEST", "请输入故事梗概，分集数应为 1 至 12")
         }
@@ -15,21 +22,25 @@ enum ModelProbe {
         }
         let versioned = base.path.isEmpty || base.path == "/" ? base.appendingPathComponent("v1") : base
         let style = body["style"] as? String ?? body["genre"] as? String ?? ""
-        let sys = "你是专业编剧。根据故事梗概创作 \(count) 集完整短片剧本，用中文写作；每集约 800 字，多集前后衔接，每集有起承转合和结尾悬念。返回纯 JSON 数组，元素为 {\"episode\":1,\"title\":\"标题\",\"content\":\"剧本正文\"}，不要 markdown 代码块或解释。"
+        // 每集 400 字左右：输出更短、等待更短；仍保留冲突与悬念。
+        let sys = "你是专业编剧。根据故事梗概创作 \(count) 集完整短片剧本，用中文写作；每集 400 字左右，多集前后衔接，每集有冲突和结尾悬念。只输出一个 JSON 数组，元素为 {\"episode\":1,\"title\":\"标题\",\"content\":\"剧本正文\"}，不要 markdown 代码块、不要任何解释。"
         var user = "故事梗概：" + premise
         if !style.isEmpty { user += "\n故事风格：" + style }
         user += "\n生成集数：\(count) 集"
 
-        // 六级加固 1/2/3：max_tokens 随集数放大、温度 0.8、先试 JSON 模式。
-        let maxTokens = max(8000, count * 3000 + 2000)
-        func call(jsonMode: Bool, budget: Int) async throws -> String {
-            var upstream = URLRequest(url: versioned.appendingPathComponent("chat/completions"), timeoutInterval: 120)
+        // 与安卓 TextProvider 对齐：单次非流式、不带 response_format（部分渠道会把 json_object 与数组要求冲突，拖慢或报错）。
+        // 预算按集数估算并封顶 8192，避免个别中转站拒绝过大的 max_tokens。
+        let primaryBudget = min(8192, max(1600, count * 900 + 700))
+
+        func call(budget: Int) async throws -> String {
+            var upstream = URLRequest(url: versioned.appendingPathComponent("chat/completions"), timeoutInterval: 90)
             upstream.httpMethod = "POST"
             upstream.setValue("application/json", forHTTPHeaderField: "Content-Type")
             if !channel.key.isEmpty { upstream.setValue("Bearer " + channel.key, forHTTPHeaderField: "Authorization") }
-            var payload: [String: Any] = ["model": channel.model, "temperature": 0.8, "max_tokens": budget,
-                "messages": [["role": "system", "content": sys], ["role": "user", "content": user]]]
-            if jsonMode { payload["response_format"] = ["type": "json_object"] }
+            let payload: [String: Any] = [
+                "model": channel.model, "temperature": 0.8, "max_tokens": budget, "stream": false,
+                "messages": [["role": "system", "content": sys], ["role": "user", "content": user]]
+            ]
             upstream.httpBody = try JSONSerialization.data(withJSONObject: payload)
             let session = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
             defer { session.finishTasksAndInvalidate() }
@@ -37,67 +48,80 @@ enum ModelProbe {
             guard let code = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(code) else {
                 throw upstreamError(code: (response as? HTTPURLResponse)?.statusCode ?? 0)
             }
-            guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
                   let choices = object["choices"] as? [[String: Any]],
                   let message = choices.first?["message"] as? [String: Any],
                   let text = message["content"] as? String else { throw upstreamError(code: 502) }
             return text
         }
 
-        // 解析：围栏清洗 → 找 [ / { 边界 → 数组或包一层的数组字段。
-        func parse(_ text: String) -> [[String: Any]]? {
-            let cleaned = cleanJSON(text)
-            var candidate = cleaned
-            if let start = cleaned.firstIndex(of: "["), let end = cleaned.lastIndex(of: "]"), start < end {
-                candidate = String(cleaned[start...end])
-            } else if let start = cleaned.firstIndex(of: "{"), let end = cleaned.lastIndex(of: "}"), start < end {
-                candidate = String(cleaned[start...end])
-            }
-            guard let data = candidate.data(using: .utf8),
-                  let any = try? JSONSerialization.jsonObject(with: data) else { return nil }
-            if let array = any as? [[String: Any]] { return array }
-            if let object = any as? [String: Any] {
-                for value in object.values { if let array = value as? [[String: Any]] { return array } }
-            }
-            return nil
-        }
-
         func normalize(_ raw: [[String: Any]]) -> [[String: Any]] {
             var result: [[String: Any]] = []
             for (i, ep) in raw.enumerated() {
-                var number = ep["episode"] as? Int ?? i + 1
-                if let ns = ep["episode"] as? NSNumber, !(ep["episode"] is Int) { number = ns.intValue }
-                let title = ((ep["title"] as? String) ?? "第\(number)集").trimmingCharacters(in: .whitespacesAndNewlines)
+                let number = flexibleInt(ep["episode"]) ?? (i + 1)
+                let rawTitle = (ep["title"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 let content = ((ep["content"] as? String) ?? (ep["script"] as? String) ?? (ep["text"] as? String) ?? "")
                     .trimmingCharacters(in: .whitespacesAndNewlines)
-                if content.isEmpty { continue } // 集数容错：缺内容的跳过，不整条失败
-                result.append(["episode": number, "title": title.isEmpty ? "第\(number)集" : title, "content": content])
+                if content.isEmpty { continue } // 集数容错：跳过空集，不整条失败
+                result.append(["episode": number, "title": rawTitle.isEmpty ? "第\(number)集" : rawTitle, "content": content])
             }
             return result
         }
 
         do {
-            var text: String
-            do {
-                text = try await call(jsonMode: true, budget: maxTokens)
-            } catch {
-                // JSON 模式被 400/422 拒绝 → 降级到普通模式
-                text = try await call(jsonMode: false, budget: maxTokens)
+            var text = try await call(budget: primaryBudget)
+            if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                // 推理模型可能把整份预算耗在思考过程上导致 content 为空：最多放大到两倍（封顶 16384）重试一次。
+                text = try await call(budget: min(16384, primaryBudget * 2))
             }
-            var normalized = parse(text).map(normalize) ?? []
-            // 加固 5：空 content（推理模型把预算耗在思考上）→ 放大 3 倍预算重试一次。
+            var normalized = parseJSONArray(text).map(normalize) ?? []
             if normalized.isEmpty {
-                let retry = try await call(jsonMode: false, budget: maxTokens * 3)
-                normalized = parse(retry).map(normalize) ?? []
+                // 模型没照 JSON 格式输出时，按“第X集”标题兜底拆段。
+                normalized = splitEpisodesByHeading(text)
             }
-            // 加固 6：全空则原文兜底成 1 集，绝不返回失败。
             if normalized.isEmpty {
-                normalized = [["episode": 1, "title": "第1集", "content": cleanJSON(text).trimmingCharacters(in: .whitespacesAndNewlines)]]
+                let plain = cleanJSON(text).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !plain.isEmpty {
+                    normalized = [["episode": 1, "title": "第1集", "content": plain]]
+                }
+            }
+            guard !normalized.isEmpty else {
+                return failure(502, "INVALID_STORY", "模型没有返回剧本内容，请重试或更换文本模型")
             }
             return encode(200, ["success": true, "data": ["episodes": normalized]])
         } catch {
-            return failure(502, "GENERATION_FAILED", "文本生成失败、超时或返回格式无效")
+            return failure(502, "GENERATION_FAILED", "文本生成失败或超时，请检查文本渠道后重试")
         }
+    }
+
+    /// 模型没按 JSON 返回时，按“第X集”标题把纯文本拆回分集。
+    private static func splitEpisodesByHeading(_ text: String) -> [[String: Any]] {
+        let lines = text.components(separatedBy: .newlines)
+        guard let regex = try? NSRegularExpression(pattern: "^\\s*#*\\s*第\\s*[0-9一二三四五六七八九十]+\\s*集[：: \\-]*(.*)$") else { return [] }
+        var result: [[String: Any]] = []
+        var title = ""
+        var buffer: [String] = []
+        func flush() {
+            let content = buffer.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !content.isEmpty {
+                let number = result.count + 1
+                result.append(["episode": number, "title": title.isEmpty ? "第\(number)集" : title, "content": content])
+            }
+            buffer.removeAll()
+            title = ""
+        }
+        for raw in lines {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            let ns = line as NSString
+            if let match = regex.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)) {
+                flush()
+                title = ns.substring(with: match.range(at: 1)).trimmingCharacters(in: .whitespaces)
+            } else {
+                buffer.append(raw)
+            }
+        }
+        flush()
+        return result
     }
 
     private struct UpstreamStatus: Error { let code: Int }
@@ -351,25 +375,82 @@ extension ModelProbe {
         return String(trimmed[split...].dropLast(3)).trimmingCharacters(in:.whitespacesAndNewlines)
     }
 
-    static func extract(channel:LocalAPIStore.TextChannel, instruction:String, input:Data) async throws -> [[String:Any]] {
-        guard let base = URL(string:channel.base), base.scheme == "https", base.host != nil, base.user == nil else { throw URLError(.badURL) }
+    /// 宽松解析模型返回的 JSON 对象数组：兼容 markdown 围栏、前后解释文字、对象包一层数组字段、单个对象等。
+    static func parseJSONArray(_ raw: String) -> [[String: Any]]? {
+        let cleaned = cleanJSON(raw)
+        guard !cleaned.isEmpty else { return nil }
+        func decode(_ text: String) -> Any? {
+            guard let data = text.data(using: .utf8) else { return nil }
+            return try? JSONSerialization.jsonObject(with: data)
+        }
+        func rows(from any: Any) -> [[String: Any]]? {
+            if let array = any as? [[String: Any]] { return array.isEmpty ? nil : array }
+            if let object = any as? [String: Any] {
+                // 例如 {"characters":[...]} / {"episodes":[...]}：取第一个非空对象数组
+                for value in object.values {
+                    if let array = value as? [[String: Any]], !array.isEmpty { return array }
+                }
+                // 模型只返回单个对象时，当作一行处理
+                if object.values.contains(where: { $0 is String || $0 is NSNumber }) { return [object] }
+            }
+            return nil
+        }
+        if let any = decode(cleaned), let result = rows(from: any) { return result }
+        if let start = cleaned.firstIndex(of: "[") {
+            var searchEnd = cleaned.endIndex
+            while let end = cleaned[..<searchEnd].lastIndex(of: "]"), end > start {
+                if let any = decode(String(cleaned[start...end])), let result = rows(from: any) { return result }
+                searchEnd = end
+            }
+        }
+        if let start = cleaned.firstIndex(of: "{"), let end = cleaned.lastIndex(of: "}"), start < end,
+           let any = decode(String(cleaned[start...end])), let result = rows(from: any) { return result }
+        return nil
+    }
+
+    /// 结构化提取（角色/场景/道具/分镜/帧提示词）。解析失败或空内容时最多再试一次，尽量不让任务无声失败。
+    static func extract(channel: LocalAPIStore.TextChannel, instruction: String, input: Data) async throws -> [[String: Any]] {
+        guard let base = URL(string: channel.base), base.scheme == "https", base.host != nil, base.user == nil else { throw URLError(.badURL) }
         let root = base.path.isEmpty || base.path == "/" ? base.appendingPathComponent("v1") : base
-        var req = URLRequest(url:root.appendingPathComponent("chat/completions"),timeoutInterval:120)
-        req.httpMethod = "POST"
-        req.setValue("application/json",forHTTPHeaderField:"Content-Type")
-        req.setValue("Bearer "+channel.key,forHTTPHeaderField:"Authorization")
-        let messages = [["role":"system","content":instruction+"。所有字段中文，仅返回 JSON 对象数组，无解释或代码块。"],["role":"user","content":String(decoding:input,as:UTF8.self)]]
-        req.httpBody = try JSONSerialization.data(withJSONObject:["model":channel.model,"messages":messages] as [String:Any])
-        let session = URLSession(configuration:.ephemeral,delegate:NoRedirect(),delegateQueue:nil)
-        defer { session.finishTasksAndInvalidate() }
-        let (data,response) = try await session.data(for:req)
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-              let j = try JSONSerialization.jsonObject(with:data) as? [String:Any],
-              let choice = (j["choices"] as? [[String:Any]])?.first,
-              let message = choice["message"] as? [String:Any], let content = message["content"] as? String,
-              let rows = try JSONSerialization.jsonObject(with:Data(cleanJSON(content).utf8)) as? [[String:Any]],
-              !rows.isEmpty, rows.count <= 150 else { throw URLError(.cannotParseResponse) }
-        return rows
+        let userText = String(decoding: input, as: UTF8.self)
+        func call(budget: Int, jsonMode: Bool) async throws -> String {
+            var req = URLRequest(url: root.appendingPathComponent("chat/completions"), timeoutInterval: 90)
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            if !channel.key.isEmpty { req.setValue("Bearer " + channel.key, forHTTPHeaderField: "Authorization") }
+            let messages = [
+                ["role": "system", "content": instruction + "。只返回一个 JSON 对象数组，不要 markdown 代码块或解释。"],
+                ["role": "user", "content": userText]
+            ]
+            var payload: [String: Any] = ["model": channel.model, "messages": messages,
+                                          "temperature": 0.3, "max_tokens": budget, "stream": false]
+            if jsonMode { payload["response_format"] = ["type": "json_object"] }
+            req.httpBody = try JSONSerialization.data(withJSONObject: payload)
+            let session = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
+            defer { session.finishTasksAndInvalidate() }
+            let (data, response) = try await session.data(for: req)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                  let j = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                  let choice = (j["choices"] as? [[String: Any]])?.first,
+                  let message = choice["message"] as? [String: Any],
+                  let content = message["content"] as? String else { throw URLError(.cannotParseResponse) }
+            return content
+        }
+        let budget = 6144
+        var text = try await call(budget: budget, jsonMode: false)
+        var parsed = parseJSONArray(text)
+        if parsed == nil {
+            if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                // 推理模型把预算耗在思考上 → 加大预算再试一次
+                text = try await call(budget: min(12288, budget * 2), jsonMode: false)
+            } else {
+                // 输出格式不对 → 用 JSON 模式再试一次（上游不支持时忽略）
+                if let retry = try? await call(budget: budget, jsonMode: true) { text = retry }
+            }
+            parsed = parseJSONArray(text)
+        }
+        guard let rows = parsed, !rows.isEmpty else { throw URLError(.cannotParseResponse) }
+        return Array(rows.prefix(150))
     }
 }
 

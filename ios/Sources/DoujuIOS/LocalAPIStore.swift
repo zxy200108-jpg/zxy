@@ -1148,14 +1148,16 @@ extension LocalAPIStore {
         let count = body["storyboard_count"] as? Int ?? 0
         let includeNarration = body["include_narration"] as? Bool == true
         if path == ["generation","characters"] {
-            id = body["episode_id"] as? Int
-            kind = "characters"; prompt = "提取出场人物。字段 name,role(main/supporting/minor),appearance,description,personality,voice_style"
+            id = intValue(body["episode_id"]); kind = "characters"
+            prompt = "你是专业角色分析师，从剧本中提取所有有名有姓或有明显戏份的角色。每个对象字段：name 角色名（必填）；role 取 main/supporting/minor；appearance 外貌描述（性别、年龄、体型、发型、服装）；description 背景与关系；personality 性格；voice_style 语音风格"
         } else if path.count == 4 && path[0] == "episodes" && path[2] == "props" && path[3] == "extract" {
-            id = Int(path[1]); kind = "props"; prompt = "提取道具及核心产品。字段 name,description,prompt。给出可在各镜保持一致的固定外观、材质和颜色"
+            id = intValue(path[1]); kind = "props"
+            prompt = "你是剧组道具师，从剧本中提取所有具象道具（不含人物本体、不含抽象概念，最多 12 个）。每个对象字段：name 道具名（必填）；type 取 日常/关键/氛围；description 一句话说明；prompt 文生图提示词（单品特写、纯色背景、无人物无文字）"
         } else if (path.count == 5 && path[0] == "images" && path[1] == "episode" && path[3] == "backgrounds" && path[4] == "extract") || (path.count == 4 && path[0] == "episodes" && path[2] == "scenes" && path[3] == "extract") {
-            id = Int(path[path[0] == "episodes" ? 1 : 2]); kind = "scenes"; prompt = "提取场景。字段 name,location,time,description,prompt"
+            id = intValue(path[path[0] == "episodes" ? 1 : 2]); kind = "scenes"
+            prompt = "你是美术指导，从剧本中提取所有场景（地点+时间，最多 10 个）。每个对象字段：location 地点（必填）；time 时间（如 日/夜/傍晚）；name 场景名；description 画面描述；prompt 文生图提示词（环境、光线、天气、构图，无人物无文字）"
         } else if path.count == 3 && path[0] == "episodes" && path[2] == "storyboards" {
-            id = Int(path[1]); kind = "storyboards"
+            id = intValue(path[1]); kind = "storyboards"
             let narration = includeNarration ? "每镜增加 narration 字段，写简明口播解说。" : "不生成额外解说旁白。"
             prompt = "按剧情拆成"+(count > 0 ? String(count) : "合适数量的")+"镜。每项字段 title,description,shot_type,angle,movement,action,dialogue,location,time,duration整数秒,image_prompt,video_prompt,scene_id数字,character_ids数字数组,prop_ids数字数组。关联ID只能来自提供的素材。atmosphere 描述氛围。"+narration+"按给定时长和画幅设计画面。"
         } else { return nil }
@@ -1188,20 +1190,91 @@ extension LocalAPIStore {
                 }
                 let cleanRows = kind == "storyboards" && !includeNarration ? rows.map { $0.filter { $0.key != "narration" } } : rows
                 self?.applyExtraction(cleanRows, kind:kind, episode:eid, drama:did, script:script, task:taskID)
-            } catch { self?.updateTask(id:taskID,patch:["status":"failed","error":"生成失败，请检查模型或返回格式"]) }
+            } catch { self?.updateTask(id:taskID,patch:["status":"failed","error":"提取失败：模型未返回有效结果，请重试或更换文本模型"]) }
         }
         return success(["task_id":taskID,"status":"processing"])
+    }
+
+    /// 把模型返回的一行规整成落库字段：兼容常见中英文字段别名、数字值、场景没有 name 的情况。
+    /// 无法使用时返回 nil（跳过该行），不再因为单行缺字段让整批失败。
+    private func normalizeExtractionRow(_ raw: [String: Any], kind: String, index: Int) -> [String: Any]? {
+        func text(_ keys: [String]) -> String {
+            for key in keys {
+                if let value = raw[key] as? String {
+                    let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty { return trimmed }
+                }
+                if let number = raw[key] as? NSNumber { return number.stringValue }
+            }
+            return ""
+        }
+        var row: [String: Any] = [:]
+        switch kind {
+        case "scenes":
+            // 安卓场景以 location + time 为标识，没有 name；两者互为兜底。
+            let location = text(["location", "地点", "场景地点", "place", "name", "title", "场景名", "场景"])
+            guard !location.isEmpty else { return nil }
+            let time = text(["time", "时间", "时段"])
+            let name = text(["name", "title", "场景名", "场景"])
+            row["name"] = name.isEmpty ? (time.isEmpty ? location : location + "·" + time) : name
+            row["location"] = location
+            if !time.isEmpty { row["time"] = time }
+            let description = text(["description", "desc", "描述", "画面描述", "简介"])
+            if !description.isEmpty { row["description"] = description }
+            let prompt = text(["prompt", "image_prompt", "提示词", "画面提示词"])
+            if !prompt.isEmpty { row["prompt"] = prompt }
+        case "characters":
+            let name = text(["name", "character_name", "角色名", "角色", "人物名", "人物", "title"])
+            guard !name.isEmpty else { return nil }
+            row["name"] = name
+            let map: [(String, [String])] = [
+                ("role", ["role", "定位", "角色定位", "type"]),
+                ("appearance", ["appearance", "外貌", "外貌描述", "外形"]),
+                ("description", ["description", "desc", "描述", "简介", "背景"]),
+                ("personality", ["personality", "性格"]),
+                ("voice_style", ["voice_style", "声音", "音色", "语音风格", "说话风格"])
+            ]
+            for (field, keys) in map {
+                let value = text(keys)
+                if !value.isEmpty { row[field] = value }
+            }
+        case "props":
+            let name = text(["name", "prop_name", "道具名", "道具", "title"])
+            guard !name.isEmpty else { return nil }
+            row["name"] = name
+            for (field, keys) in [("type", ["type", "类型"]), ("description", ["description", "desc", "描述", "说明", "简介"]), ("prompt", ["prompt", "image_prompt", "提示词"])] {
+                let value = text(keys)
+                if !value.isEmpty { row[field] = value }
+            }
+        case "storyboards":
+            let title = text(["title", "标题", "name"])
+            row["title"] = title.isEmpty ? "镜头\(index + 1)" : title
+            for field in ["description", "location", "time", "shot_type", "angle", "movement", "action", "dialogue", "narration", "atmosphere", "image_prompt", "video_prompt"] {
+                let value = text([field])
+                if !value.isEmpty { row[field] = value }
+            }
+            if let duration = intValue(raw["duration"]) { row["duration"] = duration }
+            if let ids = raw["character_ids"] { row["character_ids"] = ids }
+            if let ids = raw["prop_ids"] { row["prop_ids"] = ids }
+            if let scene = raw["scene_id"] { row["scene_id"] = scene }
+        default:
+            return nil
+        }
+        return row
     }
 
     private func applyExtraction(_ generated:[[String:Any]],kind:String,episode:Int,drama:Int,script:String,task:String) {
         lock.lock()
         defer { lock.unlock() }
-        guard tables["episodes"]?.contains(where: { $0["id"] as? Int == episode && $0["deleted_at"] == nil && $0["script_content"] as? String == script }) == true,
-              generated.allSatisfy({ !(($0[kind == "storyboards" ? "title":"name"] as? String) ?? "").isEmpty }) else {
-            updateTask(id:task,patch:["status":"failed","error":"剧本已变更或生成内容缺少名称"]);return
+        guard tables["episodes"]?.contains(where: { $0["id"] as? Int == episode && $0["deleted_at"] == nil && $0["script_content"] as? String == script }) == true else {
+            updateTask(id:task,patch:["status":"failed","error":"剧本已变更，请重新提取"]);return
+        }
+        let rows = generated.enumerated().compactMap { normalizeExtractionRow($0.element, kind: kind, index: $0.offset) }
+        guard !rows.isEmpty else {
+            updateTask(id:task,patch:["status":"failed","error":"AI 未返回可用的提取结果，请重试或更换文本模型"]);return
         }
         let previous = tables
-        let fields = ["name","title","description","appearance","personality","voice_style","role","location","time","prompt","shot_type","angle","movement","action","dialogue","narration","atmosphere","duration","image_prompt","video_prompt"]
+        let fields = ["name","title","type","description","appearance","personality","voice_style","role","location","time","prompt","shot_type","angle","movement","action","dialogue","narration","atmosphere","duration","image_prompt","video_prompt"]
         var saved:[[String:Any]] = []
         if kind == "storyboards", var original = tables[kind] {
             for i in original.indices where original[i]["episode_id"] as? Int == episode && original[i]["deleted_at"] == nil {
@@ -1209,7 +1282,7 @@ extension LocalAPIStore {
             }
             tables[kind] = original
         }
-        for (index,item) in generated.enumerated() {
+        for (index,item) in rows.enumerated() {
             var row = item.filter { fields.contains($0.key) && ($0.value is String || $0.value is NSNumber) }
             row["drama_id"] = drama; row["episode_id"] = episode
             if kind == "storyboards" {
@@ -1232,7 +1305,7 @@ extension LocalAPIStore {
         do {
             let encoded = try JSONSerialization.data(withJSONObject:tables)
             try encoded.write(to:fileURL,options:.atomic)
-            updateTask(id:task,patch:["status":"completed","progress":100,"result":[kind:saved]])
+            updateTask(id:task,patch:["status":"completed","progress":100,"result":[kind:saved,"count":saved.count] as [String:Any]])
         } catch { tables = previous;updateTask(id:task,patch:["status":"failed","error":"保存失败"]) }
     }
 

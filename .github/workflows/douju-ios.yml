@@ -75,18 +75,18 @@ jobs:
         run: |
           set -o pipefail
           xcodebuild -project ios/DoujuIOS.xcodeproj -scheme DoujuIOS -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build | tee xcodebuild.log
-      - name: Package version 1.2
+      - name: Package version 1.3
         run: |
           app=build/Build/Products/Release-iphoneos/DoujuIOS.app
           /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist" | grep -Fx com.douju.ios
-          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist" | grep -Fx 1.2
-          /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist" | grep -Fx 3
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist" | grep -Fx 1.3
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist" | grep -Fx 4
           mkdir -p package/Payload
           ditto "$app" package/Payload/DoujuIOS.app
           cd package
-          zip -qry ../DoujuIOS-1.2-build3-unsigned.ipa Payload
+          zip -qry ../DoujuIOS-1.3-build4-unsigned.ipa Payload
       - uses: actions/upload-artifact@v4
         with:
-          name: DoujuIOS-1.2-build3-unsigned
-          path: DoujuIOS-1.2-build3-unsigned.ipa
+          name: DoujuIOS-1.3-build4-unsigned
+          path: DoujuIOS-1.3-build4-unsigned.ipa
           if-no-files-found: error
