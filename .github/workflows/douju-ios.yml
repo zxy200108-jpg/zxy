@@ -7,7 +7,7 @@ jobs:
   test:
     name: 自动回归 (单元测试 + UI 冒烟)
     runs-on: macos-15-intel
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: Pick an available iPhone simulator
@@ -63,7 +63,7 @@ jobs:
   build:
     needs: test
     runs-on: macos-15-intel
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: Generate Xcode project

@@ -32,7 +32,7 @@ targets:
         - DoujuIOSTests
         - DoujuIOSUITests
   DoujuIOSTests:
-    type: unit-test-bundle
+    type: bundle.unit-test
     platform: iOS
     dependencies:
       - target: DoujuIOS
@@ -42,7 +42,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.douju.ios.tests
   DoujuIOSUITests:
-    type: ui-test-bundle
+    type: bundle.ui-testing
     platform: iOS
     dependencies:
       - target: DoujuIOS
