@@ -1365,7 +1365,8 @@ extension LocalAPIStore {
         tables["ai-configs"] = rows
         persist()
         // 密钥本身写入 Keychain（复用安全存储，按配置 id 逐个更新）
-        for row in rows where row["deleted_at"] == nil, let id = row["id"] as? Int {
+        for row in rows where row["deleted_at"] == nil {
+            guard let id = row["id"] as? Int else { continue }
             let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                 kSecAttrService as String: "com.douju.ios.ai-configs", kSecAttrAccount as String: String(id)]
             SecItemDelete(query as CFDictionary)
