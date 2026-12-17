@@ -19,7 +19,15 @@ jobs:
       - name: Generate Xcode project
         working-directory: ios
         run: |
-          command -v xcodegen >/dev/null || brew install xcodegen
+          if ! command -v xcodegen >/dev/null; then
+            curl -fsSL -o /tmp/xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+            rm -rf /tmp/xcodegen-pkg && mkdir -p /tmp/xcodegen-pkg
+            unzip -q /tmp/xcodegen.zip -d /tmp/xcodegen-pkg
+            PREFIX="$HOME/.local" bash /tmp/xcodegen-pkg/xcodegen/install.sh
+            echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          fi
+          export PATH="$HOME/.local/bin:$PATH"
+          xcodegen --version
           xcodegen generate
       - name: Run unit tests
         run: |
@@ -69,7 +77,15 @@ jobs:
       - name: Generate Xcode project
         working-directory: ios
         run: |
-          command -v xcodegen >/dev/null || brew install xcodegen
+          if ! command -v xcodegen >/dev/null; then
+            curl -fsSL -o /tmp/xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+            rm -rf /tmp/xcodegen-pkg && mkdir -p /tmp/xcodegen-pkg
+            unzip -q /tmp/xcodegen.zip -d /tmp/xcodegen-pkg
+            PREFIX="$HOME/.local" bash /tmp/xcodegen-pkg/xcodegen/install.sh
+            echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          fi
+          export PATH="$HOME/.local/bin:$PATH"
+          xcodegen --version
           xcodegen generate
       - name: Build for iPhone
         run: |

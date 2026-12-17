@@ -1314,8 +1314,8 @@ extension LocalAPIStore {
     /// 在通用 501 之前分派安卓已实现、iOS 原先缺失的路由。返回 nil 表示不归这里处理。
     private func parityRoute(_ parts: [String], method: String, query: [URLQueryItem],
                              body: [String: Any], request: URLRequest) -> (Int, Data)? {
-        // 批量换 Key
-        if parts == ["ai-configs", "bulk-update-key"], method == "POST" {
+        // 批量换 Key（安卓为 PUT，同时兼容 POST）
+        if parts == ["ai-configs", "bulk-update-key"], method == "PUT" || method == "POST" {
             return bulkUpdateKey(body)
         }
         // 项目导出 / 导入

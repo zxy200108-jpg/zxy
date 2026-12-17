@@ -3,8 +3,12 @@ import WebKit
 
 @main
 struct DoujuIOSApp: App {
-    @State private var showsVideoExport = false
-    @State private var showsSelfTest = false
+    private enum ActiveSheet: String, Identifiable {
+        case video, selfTest
+        var id: String { rawValue }
+    }
+
+    @State private var activeSheet: ActiveSheet?
 
     var body: some Scene {
         WindowGroup {
@@ -12,14 +16,25 @@ struct DoujuIOSApp: App {
                 DoujuWebView()
                     .ignoresSafeArea(.container, edges: [.bottom])
                     .toolbar {
-                        // 长按 2 秒进入隐藏自检入口，正常界面不额外露出调试按钮。
-                        Button("视频合成") { showsVideoExport = true }
-                            .accessibilityLabel("视频合成（长按进入自检）")
-                            .onLongPressGesture(minimumDuration: 2) { showsSelfTest = true }
+                        // 长按进入隐藏自检入口，正常界面不额外露出调试按钮。
+                        // 用 highPriorityGesture 让长按优先于按钮点击，避免两者同时触发。
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("视频合成") { activeSheet = .video }
+                                .accessibilityLabel("视频合成（长按进入自检）")
+                                .highPriorityGesture(
+                                    LongPressGesture(minimumDuration: 1.2).onEnded { _ in
+                                        activeSheet = .selfTest
+                                    }
+                                )
+                        }
                     }
-                    .sheet(isPresented: $showsVideoExport) { VideoExportView() }
-                    .sheet(isPresented: $showsSelfTest) {
-                        SelfTestView(onDismiss: { showsSelfTest = false })
+                    .sheet(item: $activeSheet) { sheet in
+                        switch sheet {
+                        case .video:
+                            VideoExportView()
+                        case .selfTest:
+                            SelfTestView(onDismiss: { activeSheet = nil })
+                        }
                     }
             }
         }

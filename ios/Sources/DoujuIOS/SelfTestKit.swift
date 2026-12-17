@@ -113,25 +113,30 @@ enum SelfTestKit {
         expect(layout.0 == 200, "画布布局", "保存画布布局应为 200，实际 \(layout.0)", group: "设置", results: &results)
 
         // 4. 生成记录契约（自动暴露隐性缺陷）
-        let img = call(store, "POST", "/images", ["prompt": "自检", "status": "completed", "image_url": "/static/uploads/x.png", "created_at": "2026-12-16T00:00:00Z"])
-        let imgID = (img.1?["data"] as? [String: Any])?["id"]
+        //    通过项目导入写入一条历史记录，不触发真实生成、不需要模型渠道。
+        let historyDrama = 987654
+        let archive: [String: Any] = [
+            "version": 1, "drama_id": historyDrama,
+            "image_generations": [["prompt": "自检历史记录", "type": "image", "status": "completed",
+                                   "drama_id": historyDrama, "created_at": "2026-12-16T00:00:00Z"]]
+        ]
+        let imported = call(store, "POST", "/dramas/import", archive)
+        expect(imported.0 == 200, "生成记录写入", "导入生成记录应返回 200，实际 HTTP \(imported.0)", group: "隐性缺陷", results: &results)
         let hist = call(store, "GET", "/generation-history")
         let rows = (hist.1?["data"] as? [String: Any])?["items"] as? [[String: Any]] ?? (hist.1?["data"] as? [[String: Any]])
-        let hasType = rows?.contains { $0["type"] != nil } ?? false
+        let historyRow = rows?.first { ($0["prompt"] as? String) == "自检历史记录" }
+        let hasType = (historyRow?["type"] as? String)?.isEmpty == false
         results.append(Result(group: "隐性缺陷",
                               name: Result.typeFieldCheckName,
                               status: hasType ? .pass : .fail,
                               detail: hasType ? knownDefectChecks[0].1 + "：已满足" : knownDefectChecks[0].1 + "：当前只有 kind、缺 type，历史页类型列会全部显示成“视频”"))
-        let filtered = call(store, "GET", "/generation-history?drama_id=999999")
+        let filtered = call(store, "GET", "/generation-history?drama_id=888888")
         let filteredRows = (filtered.1?["data"] as? [String: Any])?["items"] as? [[String: Any]] ?? (filtered.1?["data"] as? [[String: Any]])
-        let ignoresFilter = (filteredRows?.count ?? 0) > 0
+        let ignoresFilter = filteredRows?.contains { ($0["prompt"] as? String) == "自检历史记录" } ?? false
         results.append(Result(group: "隐性缺陷",
                               name: Result.filterCheckName,
                               status: ignoresFilter ? .fail : .pass,
                               detail: ignoresFilter ? knownDefectChecks[1].1 + "：当前忽略筛选参数" : knownDefectChecks[1].1 + "：已满足"))
-        if imgID == nil {
-            results.append(Result(group: "隐性缺陷", name: "生成记录写入", status: .warn, detail: "生图记录未写入，相关断言可能不完整"))
-        }
 
         // 5. 静态资源与媒体 Range（视频能否拖进度条的关键）
         var indexOK = false
