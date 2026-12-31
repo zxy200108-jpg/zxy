@@ -214,7 +214,7 @@ struct ReviewView: View {
             do {
                 let r = try await APIClient.chat(system: Prompts.reviewer, user: script)
                 if store.projects.indices.contains(i) { store.projects[i].reviewResult = r }
-            } catch { error = error.localizedDescription }
+            } catch let e { error = e.localizedDescription }
             busy = ""
         }
     }
@@ -225,7 +225,7 @@ struct ReviewView: View {
         let user = "剧本：\n\(p.script)\n\n审核意见：\n\(p.reviewResult.isEmpty ? "（无）" : p.reviewResult)"
         Task {
             do { rewriteDraft = try await APIClient.chat(system: Prompts.rewriter, user: user) }
-            catch { error = error.localizedDescription }
+            catch let e { error = e.localizedDescription }
             busy = ""
         }
     }
@@ -377,8 +377,8 @@ struct GenerateView: View {
                 status = "出片了，去「成片」页看。"
             } catch is CancellationError {
                 status = "已停止等待"
-            } catch {
-                error = error.localizedDescription
+            } catch let e {
+                error = e.localizedDescription
             }
             running = false
         }
