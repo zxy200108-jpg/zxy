@@ -1,0 +1,994 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>回声</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{--green:#07c160;--bubble:#95ec69;--bg:#f5f5f5;--border:#e3e3e3;--muted:#999;--text:#191919}
+body{font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--text);height:100vh;overflow:hidden;background:#e9e9e9}
+#app{display:flex;height:100vh;max-width:1600px;margin:0 auto;background:#fff;box-shadow:0 0 24px rgba(0,0,0,.12)}
+/* 最左图标栏（微信桌面版：浅灰窄栏+线性图标） */
+#rail{width:62px;background:#f0f0f0;border-right:1px solid #e2e2e2;display:flex;flex-direction:column;align-items:center;padding:16px 0 12px;gap:6px;flex:none}
+#rail .mewrap{position:relative;margin-bottom:16px}
+#rail .me{width:38px;height:38px;border-radius:5px;background:linear-gradient(135deg,#07c160,#06a050);color:#fff;display:flex;align-items:center;justify-content:center;font-size:17px;font-weight:600;cursor:pointer}
+#rail .me:hover{filter:brightness(1.08)}
+#acctmenu{position:absolute;left:52px;top:-4px;width:228px;background:#fff;border:1px solid #e0e0e0;border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.18);padding:6px;z-index:60;display:none}
+#acctmenu.show{display:block}
+#acctmenu .mh{font-size:11px;color:#999;padding:6px 10px 4px}
+.acct{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:8px;cursor:pointer}
+.acct:hover{background:#f2f2f2}
+.acct .ava{width:36px;height:36px;font-size:14px;border-radius:5px}
+.acct .an{font-size:14px;font-weight:500}
+.acct .as{font-size:11px;color:#999;margin-top:2px}
+.acct .ck{margin-left:auto;color:#07c160;font-size:16px;font-weight:700;visibility:hidden}
+.acct.on .ck{visibility:visible}
+.acct.on{background:#eefaf2}
+#rail .ico{width:44px;height:44px;border-radius:8px;display:flex;align-items:center;justify-content:center;color:#5c5c5c;cursor:pointer;position:relative}
+#rail .ico svg{width:23px;height:23px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+#rail .ico:hover{background:#e4e4e4}
+#rail .ico.on{color:var(--green);background:#e2f4e9}
+#rail .ico .dot{position:absolute;top:6px;right:7px;width:8px;height:8px;border-radius:50%;background:#fa5151}
+#rail .sp{flex:1}
+/* 左：会话列表 */
+#left{width:300px;flex:none;border-right:1px solid var(--border);display:flex;flex-direction:column;background:#fff}
+#left .top{padding:14px 12px 8px;display:flex;gap:8px;align-items:center}
+#search{flex:1;padding:7px 10px 7px 30px;border:none;border-radius:6px;background:#eaeaea url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23999' stroke-width='2'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='M21 21l-4.3-4.3'/%3E%3C/svg%3E") no-repeat 8px center/15px;font-size:13px;outline:none;min-width:0}
+#plusbtn{width:28px;height:28px;flex:none;border:none;border-radius:6px;background:#eaeaea;color:#666;font-size:17px;cursor:pointer;line-height:1}
+#plusbtn:hover{background:#dedede}
+#search:focus{background:#fff;box-shadow:inset 0 0 0 1px var(--green)}
+#filters{display:flex;gap:6px;padding:8px 14px}
+#filters button{flex:1;padding:5px 0;border:1px solid var(--border);background:#fff;border-radius:14px;font-size:12px;cursor:pointer;color:#666}
+#filters button.on{background:var(--green);color:#fff;border-color:var(--green)}
+#importbar{padding:0 14px 10px;display:flex;gap:6px;flex-wrap:wrap}
+#importbar button{flex:1 1 42%}
+#importbar button{flex:1;padding:7px 0;border:1px dashed #bbb;background:#fff;border-radius:6px;font-size:12px;cursor:pointer;color:#555}
+#importbar button:hover{border-color:var(--green);color:var(--green)}
+#convlist{flex:1;overflow-y:auto}
+.conv{display:flex;gap:10px;padding:11px 14px;cursor:pointer;border-bottom:1px solid #f0f0f0;position:relative}
+.conv:hover{background:#efefef}
+.conv.active{background:#e6e6e6}
+.ava{width:44px;height:44px;border-radius:6px;flex:none;display:flex;align-items:center;justify-content:center;color:#fff;font-size:17px;font-weight:600;position:relative}
+.badge{position:absolute;top:-5px;right:-5px;background:#fa5151;color:#fff;font-size:10px;min-width:17px;height:17px;border-radius:9px;display:flex;align-items:center;justify-content:center;padding:0 4px}
+.conv .meta{flex:1;min-width:0}
+.conv .row1{display:flex;justify-content:space-between;align-items:baseline}
+.conv .name{font-size:14px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.conv .time{font-size:11px;color:var(--muted);flex:none;margin-left:8px}
+.conv .last{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:3px}
+.conv .tags{margin-top:4px;display:flex;gap:4px}
+.tag{font-size:10px;padding:1px 6px;border-radius:8px;background:#e8f6ee;color:#07a050}
+.tag.group{background:#eef2ff;color:#4a6cf7}
+.tag.pending{background:#fff4e0;color:#c77d0a}
+/* 中：聊天 */
+#mid{flex:1;display:flex;flex-direction:column;min-width:340px;background:var(--bg)}
+#chathead{height:56px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 18px;border-bottom:1px solid var(--border);background:#f5f5f5}
+#chathead .t{font-size:16px;font-weight:600}
+#chathead .s{font-size:12px;color:var(--muted);margin-top:2px}
+#toggleAI{padding:6px 14px;border:1px solid var(--green);color:var(--green);background:#fff;border-radius:16px;font-size:12px;cursor:pointer}
+#toggleAI.on{background:var(--green);color:#fff}
+#msgs{flex:1;overflow-y:auto;padding:18px 22px}
+.timesep{text-align:center;margin:16px 0 12px}
+.timesep span{background:#dadada;color:#fff;font-size:11px;padding:2px 9px;border-radius:4px}
+.msg{display:flex;gap:9px;margin-bottom:15px;align-items:flex-start}
+.msg.me{flex-direction:row-reverse}
+.msg .ava{width:36px;height:36px;font-size:14px;border-radius:5px}
+.msg .col{max-width:68%}
+.msg .sender{font-size:11px;color:var(--muted);margin-bottom:3px}
+.msg.me .sender{text-align:right}
+.bubble{padding:9px 12px;border-radius:6px;font-size:14px;line-height:1.55;background:#fff;word-break:break-word;white-space:pre-wrap;position:relative;box-shadow:0 1px 1px rgba(0,0,0,.04)}
+.bubble::before{content:"";position:absolute;top:13px;left:-5px;border:5px solid transparent;border-right-color:#fff;border-left:0}
+.msg.me .bubble{background:var(--bubble)}
+.msg.me .bubble::before{left:auto;right:-5px;border-right-color:transparent;border-left:5px solid var(--bubble);border-right:0}
+/* 底部输入区（微信桌面版：工具栏+输入框+发送） */
+#inputbar{flex:none;border-top:1px solid var(--border);background:#f7f7f7;padding:6px 16px 12px}
+#toolbar{display:flex;gap:18px;padding:5px 2px 7px;color:#6b6b6b}
+#toolbar span{cursor:pointer;display:flex}
+#toolbar svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+#toolbar span:hover{color:#222}
+#inputrow{display:flex;flex-direction:column;gap:6px}
+#fakeinput{border:none;background:transparent;resize:none;outline:none;font:inherit;font-size:14px;height:52px;color:#333}
+#inputrow .foot{display:flex;justify-content:space-between;align-items:center}
+#inputrow .hint{font-size:11px;color:#bbb}
+#inputbar .send{background:#e9e9e9;color:#07c160;border:none;padding:6px 24px;border-radius:4px;font-size:13px;cursor:pointer}
+#inputbar .send:hover{background:#dcdcdc}
+/* 右：AI 面板 */
+#right{width:350px;flex:none;border-left:1px solid var(--border);background:#fff;display:flex;flex-direction:column}
+#right.hide{display:none}
+#right .rhead{padding:14px 16px 10px;border-bottom:1px solid var(--border)}
+#right .rhead .t{font-size:15px;font-weight:600}
+#right .rhead .t b{color:var(--green)}
+#right .rhead .s{font-size:11px;color:var(--muted);margin-top:3px}
+#ai{flex:1;overflow-y:auto;padding:14px 16px}
+.sec{margin-bottom:18px}
+.sec h3{font-size:13px;margin-bottom:8px;display:flex;align-items:center;gap:6px}
+.sec h3::before{content:"";width:3px;height:13px;background:var(--green);border-radius:2px}
+.sec p,.sec li{font-size:13px;line-height:1.65;color:#333}
+.sec ul{list-style:none}
+.sec li{padding:3px 0 3px 15px;position:relative}
+.sec li::before{content:"·";position:absolute;left:4px;color:var(--green);font-weight:700}
+.reply{background:#f0faf3;border:1px solid #cdeeda;border-radius:8px;padding:10px 12px;margin-bottom:8px}
+.reply p{font-size:13px;line-height:1.6}
+.reply button{margin-top:7px;padding:4px 14px;border:none;background:var(--green);color:#fff;border-radius:12px;font-size:12px;cursor:pointer}
+.reply button:active{opacity:.7}
+.todo{display:flex;gap:8px;align-items:flex-start;padding:6px 0;border-bottom:1px dashed #f0f0f0;font-size:13px;line-height:1.5}
+.todo input{margin-top:3px;accent-color:var(--green);width:15px;height:15px;flex:none}
+.todo.done span{color:#bbb;text-decoration:line-through}
+.todo .when{color:#e07b00;font-size:11px;white-space:nowrap}
+table{width:100%;border-collapse:collapse;font-size:12.5px}
+th,td{border:1px solid var(--border);padding:6px 8px;text-align:left}
+th{background:#f7f7f7;font-weight:600}
+.pending-box{background:#fff8ec;border:1px dashed #e8c88a;border-radius:8px;padding:16px;text-align:center;color:#a9761a;font-size:13px;line-height:1.7}
+#dropmask{position:fixed;inset:0;background:rgba(7,193,96,.14);border:3px dashed var(--green);display:none;align-items:center;justify-content:center;font-size:20px;color:#067a3d;z-index:99;pointer-events:none}
+#reportMask{position:fixed;inset:0;background:rgba(0,0,0,.32);display:none;align-items:center;justify-content:center;z-index:90}
+#reportMask.show{display:flex}
+#reportBox{background:#fff;border-radius:12px;width:360px;max-width:92vw;padding:20px 22px;box-shadow:0 12px 36px rgba(0,0,0,.25)}
+#reportBox .t{font-size:16px;font-weight:600;margin-bottom:12px}
+#reportBox table{margin-bottom:14px}
+#reportBox button{width:100%;padding:9px 0;border:none;background:var(--green);color:#fff;border-radius:8px;font-size:14px;cursor:pointer}
+body.dark #reportBox{background:#242426;color:#eee}
+#toast{position:fixed;bottom:28px;left:50%;transform:translateX(-50%);background:rgba(0,0,0,.78);color:#fff;padding:9px 20px;border-radius:18px;font-size:13px;display:none;z-index:100}
+@media(max-width:1050px){#right{position:fixed;right:0;top:0;height:100vh;z-index:50;box-shadow:-4px 0 18px rgba(0,0,0,.15)}}
+@media(max-width:720px){#left{width:210px}#rail{display:none}}
+
+/* ===== 可扩展版新增：设置面板 / 主题 / 字号 / 消息类型 ===== */
+:root{--msg-font:14px}
+.bubble{font-size:var(--msg-font)}
+.sec p,.sec li,.reply p,.todo{font-size:calc(var(--msg-font) - 1px)}
+#settingsMask{position:fixed;inset:0;background:rgba(0,0,0,.28);display:none;z-index:70}
+#settingsMask.show{display:block}
+#settingsPanel{position:fixed;right:0;top:0;height:100vh;width:340px;max-width:92vw;background:#fff;z-index:71;box-shadow:-6px 0 24px rgba(0,0,0,.18);transform:translateX(105%);transition:transform .22s ease;display:flex;flex-direction:column}
+#settingsPanel.show{transform:none}
+#settingsPanel .shead{display:flex;justify-content:space-between;align-items:flex-start;padding:16px 18px 12px;border-bottom:1px solid var(--border)}
+#settingsPanel .shead .t{font-size:16px;font-weight:600}
+#settingsPanel .shead .s{font-size:11px;color:var(--muted);margin-top:3px}
+#settingsClose{border:none;background:#f0f0f0;width:28px;height:28px;border-radius:50%;cursor:pointer;color:#666}
+#settingsBody{flex:1;overflow-y:auto;padding:8px 18px 20px}
+.set-group{font-size:12px;font-weight:600;color:#888;margin:16px 0 6px}
+.set-row{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid #f4f4f4}
+.set-row .lab{flex:1;min-width:0}
+.set-row .lab .n{font-size:13.5px}
+.set-row .lab .d{font-size:11px;color:var(--muted);margin-top:2px;line-height:1.45}
+.switch{position:relative;width:42px;height:24px;flex:none;cursor:pointer}
+.switch input{display:none}
+.switch i{position:absolute;inset:0;background:#d8d8d8;border-radius:12px;transition:.18s}
+.switch i::after{content:"";position:absolute;left:3px;top:3px;width:18px;height:18px;border-radius:50%;background:#fff;transition:.18s;box-shadow:0 1px 3px rgba(0,0,0,.25)}
+.switch input:checked+i{background:var(--green)}
+.switch input:checked+i::after{left:21px}
+.set-row select{padding:5px 8px;border:1px solid var(--border);border-radius:6px;font-size:13px;background:#fff}
+.set-row input[type=range]{accent-color:var(--green)}
+#resetSettings{width:100%;margin-top:18px;padding:9px 0;border:1px solid var(--border);background:#fff;border-radius:8px;cursor:pointer;font-size:13px;color:#666}
+#resetSettings:hover{border-color:#fa5151;color:#fa5151}
+.sysmsg{text-align:center;margin:10px 0}
+.sysmsg span{background:#dadada;color:#fff;font-size:11px;padding:2px 9px;border-radius:4px}
+.media-ph{color:#888;font-size:13px}
+body.dark{background:#111}
+body.dark #app{background:#1c1c1e;box-shadow:none}
+body.dark #rail{background:#161618;border-color:#2c2c2e}
+body.dark #rail .ico{color:#aaa}
+body.dark #rail .ico:hover{background:#2c2c2e}
+body.dark #left,body.dark #right,body.dark #settingsPanel{background:#1c1c1e;color:#eee}
+body.dark #left{border-color:#2c2c2e}
+body.dark #search,body.dark #plusbtn{background:#2c2c2e;color:#eee}
+body.dark .conv{border-color:#2c2c2e}
+body.dark .conv:hover{background:#2a2a2c}
+body.dark .conv.active{background:#333}
+body.dark #filters button{background:#2c2c2e;color:#ccc;border-color:#3a3a3c}
+body.dark #filters button.on{background:var(--green);color:#fff}
+body.dark #importbar button{background:#2c2c2e;color:#ccc;border-color:#444}
+body.dark #mid{background:#161618}
+body.dark #chathead{background:#1c1c1e;border-color:#2c2c2e;color:#eee}
+body.dark .bubble{background:#2c2c2e;color:#eee}
+body.dark .bubble::before{border-right-color:#2c2c2e}
+body.dark .msg.me .bubble{background:#2f6b3a;color:#fff}
+body.dark .msg.me .bubble::before{border-left-color:#2f6b3a}
+body.dark #inputbar{background:#1c1c1e;border-color:#2c2c2e}
+body.dark #fakeinput{color:#eee}
+body.dark #right{border-color:#2c2c2e}
+body.dark .sec p,body.dark .sec li{color:#ddd}
+body.dark .reply{background:#17301f;border-color:#245233}
+body.dark th{background:#2c2c2e}
+body.dark th,body.dark td{border-color:#3a3a3c}
+body.dark .set-row{border-color:#2c2c2e}
+body.dark .set-row select{background:#2c2c2e;color:#eee;border-color:#3a3a3c}
+body.dark #resetSettings{background:#2c2c2e;color:#ccc;border-color:#3a3a3c}
+/* ===== AI 对话框模块 ===== */
+#aichat{border-top:1px solid var(--border);display:flex;flex-direction:column;height:44%;min-height:230px;background:#fbfbfb}
+#aichat .chead{display:flex;align-items:center;gap:8px;padding:9px 14px 6px}
+#aichat .chead .t{font-size:13px;font-weight:600}
+#aichat .chan{font-size:11px;color:#067a3d;background:#e8f7ee;border-radius:9px;padding:2px 8px}
+#aichat .chead button{margin-left:auto;border:none;background:none;color:#999;font-size:12px;cursor:pointer}
+#aiQuick{display:flex;flex-wrap:wrap;gap:6px;padding:2px 14px 8px}
+#aiQuick button{border:1px solid #cdeeda;background:#f0faf3;color:#067a3d;border-radius:12px;padding:4px 10px;font-size:12px;cursor:pointer}
+#aiQuick button:hover{background:#dff5e6}
+#aiChatMsgs{flex:1;overflow-y:auto;padding:4px 14px}
+.aimsg{margin:8px 0;font-size:13px;line-height:1.65;white-space:pre-wrap;word-break:break-word}
+.aimsg.user{background:#95ec69;border-radius:8px;padding:8px 11px;margin-left:44px}
+.aimsg.assistant{background:#fff;border:1px solid var(--border);border-radius:8px;padding:9px 11px;margin-right:18px}
+.aimsg.err{background:#fff3f3;border:1px solid #f3c2c2;color:#8a2b2b;border-radius:8px;padding:9px 11px}
+.aimsg .acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;white-space:normal}
+.aimsg .acts button,.aimsg .acts select{font-size:12px;padding:4px 10px;border:1px solid var(--border);border-radius:12px;background:#fff;cursor:pointer}
+.aimsg .acts button.fill{background:var(--green);color:#fff;border-color:var(--green)}
+#aiChatBar{display:flex;gap:8px;padding:9px 12px;border-top:1px solid #f0f0f0;align-items:flex-end}
+#aiChatInput{flex:1;border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-size:13px;resize:none;height:38px;font-family:inherit}
+#aiChatSend{border:none;background:var(--green);color:#fff;border-radius:8px;padding:9px 16px;font-size:13px;cursor:pointer}
+#aiChatSend:disabled{opacity:.5;cursor:default}
+.set-row input[type=text],.set-row input[type=password]{flex:1;min-width:0;padding:6px 8px;border:1px solid var(--border);border-radius:6px;font-size:12.5px}
+.set-note{font-size:11px;color:var(--muted);line-height:1.6;padding:4px 0}
+#testAI{width:100%;margin-top:8px;padding:8px 0;border:1px solid #cdeeda;background:#f0faf3;color:#067a3d;border-radius:8px;cursor:pointer;font-size:13px}
+body.dark #aichat{background:#1c1c1e;border-color:#2c2c2e}
+body.dark .aimsg.assistant{background:#2c2c2e;border-color:#3a3a3c;color:#eee}
+body.dark .aimsg.user{color:#111}
+body.dark #aiChatInput{background:#2c2c2e;color:#eee;border-color:#3a3a3c}
+body.dark .set-row input[type=text],body.dark .set-row input[type=password]{background:#2c2c2e;color:#eee;border-color:#3a3a3c}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="rail">
+    <div class="mewrap"><div class="me" id="meAvatar" title="点击切换账号">工</div>
+    <div id="acctmenu"><div class="mh">切换账号</div><div id="acctlist"></div></div></div>
+    <div class="ico on" title="聊天"><svg viewBox="0 0 24 24"><path d="M21 11.5a8.5 8.5 0 0 1-12.4 7.5L3 21l2-5.6A8.5 8.5 0 1 1 21 11.5z"/></svg><span class="dot"></span></div>
+    <div class="ico" title="通讯录"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.2 3.4-5 6.5-5s5.7 1.8 6.5 5"/><path d="M16 5.2a3.5 3.5 0 0 1 0 5.6M17.8 15.4c2 .6 3.3 2.1 3.8 4.6"/></svg></div>
+    <div class="ico" title="收藏"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M4 9h16M9 9v11"/></svg></div>
+    <div class="ico" title="朋友圈"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3"/><path d="M12 3.5v3M12 17.5v3M3.5 12h3M17.5 12h3M6 6l2 2M16 16l2 2M18 6l-2 2M8 16l-2 2"/></svg></div>
+    <div class="ico" title="视频号"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="13" height="12" rx="3"/><path d="M16 10.5l5-3v9l-5-3"/></svg></div>
+    <div class="ico" title="看一看"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg></div>
+    <div class="sp"></div>
+    <div class="ico" title="小程序"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/></svg></div>
+    <div class="ico" title="手机"><svg viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/></svg></div>
+    <div class="ico" id="settingsBtn" title="设置（功能开关 / 主题 / 字号）"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/></svg></div>
+  </div>
+
+  <div id="left">
+    <div class="top"><input id="search" placeholder="搜索"><button id="plusbtn" title="发起群聊 / 添加朋友">＋</button></div>
+    <div id="filters"></div>
+    <div id="importbar">
+      <button id="importBtn">📂 增量导入文件</button>
+      <button id="folderBtn">🗂 导入整个文件夹</button>
+      <button id="demoBtn">↺ 演示数据</button>
+    </div>
+    <div id="convlist"></div>
+  </div>
+
+  <div id="mid">
+    <div id="chathead">
+      <div><div class="t" id="chatTitle">—</div><div class="s" id="chatSub"></div></div>
+      <div style="display:flex;gap:10px;align-items:center"><button id="toggleAI" class="on">AI 整理</button><span title="聊天信息" style="font-size:20px;color:#666;cursor:pointer;letter-spacing:2px">···</span></div>
+    </div>
+    <div id="msgs"></div>
+    <div id="inputbar">
+      <div id="toolbar">
+        <span title="表情"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5c1 1.4 2.2 2 3.5 2s2.5-.6 3.5-2"/><circle cx="9" cy="9.5" r=".6" fill="currentColor"/><circle cx="15" cy="9.5" r=".6" fill="currentColor"/></svg></span>
+        <span title="发送文件"><svg viewBox="0 0 24 24"><path d="M4 8a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg></span>
+        <span title="截图"><svg viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><circle cx="12" cy="12" r="3"/></svg></span>
+        <span title="聊天记录"><svg viewBox="0 0 24 24"><path d="M21 11.5a8.5 8.5 0 0 1-12.4 7.5L3 21l2-5.6A8.5 8.5 0 1 1 21 11.5z"/><path d="M8.5 10.5h7M8.5 13.5h4"/></svg></span>
+        <span title="语音输入"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg></span>
+      </div>
+      <div id="inputrow">
+        <textarea id="fakeinput" placeholder=""></textarea>
+        <div class="foot"><span class="hint">只读查看 · 复制右侧 AI 建议回复后到微信粘贴发送</span><button class="send" id="sendBtn">发送(S)</button></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="right">
+    <div class="rhead"><div class="t"><b>AI</b> 整理面板</div><div class="s" id="aiSub">总结 · 意见 · 建议回复 · 待确认 · 对接清单</div></div>
+    <div id="ai"></div>
+    <div id="aichat">
+      <div class="chead"><span class="t">问 AI</span><span class="chan" id="aiChan"></span>
+        <button id="aiChatClear" title="清空本会话的提问记录">清空</button></div>
+      <div id="aiQuick"></div>
+      <div id="aiChatMsgs"></div>
+      <div id="aiChatBar">
+        <textarea id="aiChatInput" placeholder="根据当前会话全部聊天记录提问，Enter 发送"></textarea>
+        <button id="aiChatSend">发送</button>
+      </div>
+    </div>
+  </div>
+</div>
+<div id="settingsMask"></div>
+<aside id="settingsPanel" aria-label="设置">
+  <div class="shead"><div><div class="t">设置</div><div class="s">功能开关即时生效，保存在本机浏览器</div></div><button id="settingsClose" title="关闭">✕</button></div>
+  <div id="settingsBody"></div>
+</aside>
+<div id="dropmask">松开鼠标，导入 JSON 文件</div>
+<div id="reportMask"><div id="reportBox"><div class="t">增量导入报告</div><div id="reportBody"></div><button id="reportClose">知道了</button></div></div>
+<div id="toast"></div>
+<input type="file" id="fileInput" accept=".json,application/json" multiple hidden>
+<input type="file" id="folderInput" accept=".json,application/json" webkitdirectory multiple hidden>
+
+<script>
+/* ============ 演示数据（全部虚构） ============ */
+const DEMO_WORK = [
+ {name:"示例·达人小琳",type:"person",unread:2,ai_status:"done",
+  messages:[
+   {sender:"小琳",time:"2026-12-28 10:02",content:"你好，你们猫粮的佣金政策能发我看看吗？"},
+   {sender:"我",time:"2026-12-28 10:15",content:"可以的，基础佣金15%，月销过万加到18%。",isSelf:true},
+   {sender:"小琳",time:"2026-12-28 10:20",content:"我这边粉丝主要是养猫的，之前带过同类产品，转化还不错。20%能谈吗？"},
+   {sender:"我",time:"2026-12-28 10:32",content:"20%要看量，我先跟主管确认下，寄样先给你寄两袋试吃装？"},
+   {sender:"小琳",time:"2026-12-29 09:11",content:"好呀，地址我发你。样品到了我先拍测评，数据好的话长期合作。"},
+   {sender:"小琳",time:"2026-12-31 16:40",content:"样品收到了，猫挺爱吃的。佣金那边确认了吗？这周想排一期。"}
+  ],
+  ai_summary:"达人小琳（养猫垂类）有意带货，已收到样品并认可适口性。核心卡点：佣金从15%/18%谈到她要的20%，待主管确认；她本周想排期，时效性强。",
+  ai_opinion:["她主动催佣金+给排期，意向真实，别拖过本周","20%不要直接答应，可绑定月销门槛或首播专属价换让步","缺她的历史带货数据，谈判前先要截图"],
+  reply_suggestions:[
+   "样品合口就好！佣金我跟主管确认了：基础18%，月销过2万直接补到20%，这样你多卖多得。历史带货数据方便发我截图吗？我好帮你争取首播专属价。",
+   "这周排期没问题，你先定哪天，我这边把样品和链接都给你备齐。"],
+  missing_info:["她的粉丝量与历史带货GMV截图","主管对20%佣金的最终批复","首播专属价/赠品方案"],
+  followups:[{text:"回复佣金方案（18%+月销补到20%）",when:"今天"},{text:"要历史带货数据截图",when:"今天"},{text:"确认直播排期并备链接",when:"本周内"}],
+  key_numbers:[["基础佣金","15%"],["月销过万","18%"],["她要求","20%"],["样品","已寄2袋，已收货"]]},
+ {name:"示例·运营交流群",type:"group",unread:12,ai_status:"done",
+  messages:[
+   {sender:"阿强",time:"2026-12-30 21:03",content:"拼多多新品前三天别急着拉满投产，先把点击率跑出来。"},
+   {sender:"小美",time:"2026-12-30 21:07",content:"同意，主图点击率低于行业均值就先换图，投再多也是浪费。"},
+   {sender:"我",time:"2026-12-30 21:12",content:"我们新品明天上架，计划先小预算测三天。",isSelf:true},
+   {sender:"老周",time:"2026-12-30 21:20",content:"测款期看收藏加购率，比直接看成交靠谱。"},
+   {sender:"阿强",time:"2026-12-31 08:45",content:"补充一下：凌晨流量便宜但转化差，别被低CPC骗了。"}
+  ],
+  ai_summary:"群内讨论新品测款打法：先测点击率再放量，主图不达标先换图；测款期以收藏加购率为核心指标；凌晨低价流量转化差需警惕。",
+  ai_opinion:["与你的28天计划方向一致，可作执行参照","收藏加购率可加入D13淘汰评分表"],
+  reply_suggestions:["收藏了，正好明天上架测款，点击率和收藏加购我都盯着，三天后回来汇报数据。"],
+  missing_info:["群里提到的行业点击率均值具体是多少"],
+  followups:[{text:"把收藏加购率加入测款评分表",when:"上架前"}],
+  key_numbers:[["测款周期","3天"],["核心指标","点击率/收藏加购率"]]},
+ {name:"示例·供应商老王",type:"person",unread:0,ai_status:"pending",
+  messages:[
+   {sender:"老王",time:"2026-12-27 14:20",content:"新一批包装袋下周三到仓。"},
+   {sender:"我",time:"2026-12-27 14:35",content:"好的，到仓拍个照发我确认下印刷。",isSelf:true}
+  ]}
+];
+
+const DEMO_LIFE = [
+{name:"示例·家人群",type:"group",unread:3,ai_status:"pending",
+  messages:[
+   {sender:"妈妈",time:"2027-01-01 08:00",content:"元旦快乐！晚上回家吃饭吗？"},
+   {sender:"我",time:"2027-01-01 08:12",content:"回的，我带点水果。",isSelf:true}
+  ]},
+ {name:"示例·朋友小张",type:"person",unread:1,ai_status:"done",
+  messages:[
+   {sender:"小张",time:"2026-12-30 20:14",content:"周末去爬山吗？上次说好的。"},
+   {sender:"我",time:"2026-12-30 20:20",content:"去啊，周六还是周日？",isSelf:true},
+   {sender:"小张",time:"2026-12-30 20:22",content:"周六吧，早上八点山脚集合，记得带水。"}
+  ],
+  ai_summary:"与朋友小张约周六爬山，早上八点山脚集合，需带水。",
+  ai_opinion:["已约好时间地点，出发前一晚确认天气"],
+  reply_suggestions:["好，周六八点山脚见，我带水和吃的。"],
+  missing_info:["具体哪座山/集合点定位"],
+  followups:[{text:"确认集合点定位",when:"周五晚"},{text:"准备水和食物",when:"周六早"}],
+  key_numbers:[["集合时间","周六 08:00"]]},
+ {name:"示例·健身打卡群",type:"group",unread:5,ai_status:"pending",
+  messages:[
+   {sender:"教练",time:"2027-01-01 07:30",content:"新年第一练，今天练腿。"},
+   {sender:"我",time:"2027-01-01 07:45",content:"收到，晚上到。",isSelf:true}
+  ]}
+];
+
+/* =====================================================================
+   回声 · 可扩展架构（纯本地单文件，不联网、不上传）
+   ---------------------------------------------------------------------
+   以后加小功能，按下面四条路走，不要改主渲染逻辑：
+
+   ① 加一个小功能（带开关）
+      在 FEATURES 数组加一条 {id,label,desc,group,defaultOn}，
+      然后在渲染处用 enabled("你的id") 判断是否显示/启用。
+      设置面板会自动列出它，开关状态自动存 localStorage。
+
+   ② 加一个 AI 面板板块
+      在 AI_SECTIONS 数组加一条 {id,field,title,render,feature?}：
+      field 是导入 JSON 里会话对象的字段名，render 选已有渲染类型
+      （paragraph/list/replies/todos/table）。整理流水线输出同名字段即可。
+      需要新样式时，在 SECTION_RENDERERS 里加一个渲染函数。
+
+   ③ 加一个账号
+      在 ACCOUNT_CONFIG 数组加一条 {id,label,initial,color,demo}，
+      头像切换菜单自动出现，数据自动隔离。
+
+   ④ 加一种消息类型 / 筛选类型
+      消息：MSG_RENDERERS 加键（如 location），并在 MSG_TYPE_MAP
+      里把导出数据的类型标记映射到它。
+      筛选：FILTERS 加一条 {id,label,test:会话=>布尔}，按钮自动生成。
+   ===================================================================== */
+
+/* ============ ① 功能注册表 FEATURES ============ */
+const FEATURES = [
+  {id:"search",        group:"会话列表", label:"搜索框",          desc:"按会话名/最后消息搜索",            defaultOn:true},
+  {id:"filters",       group:"会话列表", label:"类型筛选",        desc:"全部 / 个人 / 群聊等筛选按钮",      defaultOn:true},
+  {id:"unreadBadge",   group:"会话列表", label:"未读徽标",        desc:"头像右上角红色未读数",              defaultOn:true},
+  {id:"convTags",      group:"会话列表", label:"会话标签",        desc:"个人/群聊、AI 已整理/待整理标签",   defaultOn:true},
+  {id:"importJson",    group:"数据",     label:"导入 JSON",       desc:"导入按钮与拖拽导入",                defaultOn:true},
+  {id:"demoData",      group:"数据",     label:"演示数据按钮",    desc:"一键恢复虚构演示会话",              defaultOn:true},
+  {id:"accountSwitch", group:"数据",     label:"头像换账号",      desc:"点左上角头像切换工作/生活账号",      defaultOn:true},
+  {id:"timeSeparator", group:"聊天窗口", label:"时间分隔",        desc:"按日期显示时间灰条",                defaultOn:true},
+  {id:"senderName",    group:"聊天窗口", label:"群聊发送人昵称",  desc:"群聊气泡上方显示发送人",            defaultOn:true},
+  {id:"inputBar",      group:"聊天窗口", label:"底部输入区",      desc:"微信式工具栏+输入框（只读）",       defaultOn:true},
+  {id:"aiPanel",       group:"AI 面板",  label:"AI 整理面板",     desc:"右侧整块面板与顶部开关按钮",        defaultOn:true},
+  {id:"copyReply",     group:"AI 面板",  label:"建议回复一键复制",desc:"建议回复下方的复制按钮",            defaultOn:true},
+  {id:"followupCheck", group:"AI 面板",  label:"待跟进可勾选",    desc:"对接清单可勾选划掉",                defaultOn:true},
+  {id:"incrementalImport",group:"数据", label:"增量导入",        desc:"多文件/文件夹导入，按消息去重合并，保留已有AI整理",defaultOn:true},
+  {id:"dataBackup",   group:"数据",     label:"备份与清空",      desc:"导出当前账号备份、清空当前账号数据（设置里）",defaultOn:true},
+  {id:"aiChat",        group:"AI 面板",  label:"AI 对话框",       desc:"面板下方提问，云端/本地模型按整个会话回答",defaultOn:true},
+  /* 新功能往这里加一条即可，设置面板自动出现开关 */
+];
+
+/* ============ ② AI 面板板块定义（数据驱动） ============ */
+const AI_SECTIONS = [
+  {id:"summary",   field:"ai_summary",        title:"总结",               render:"paragraph"},
+  {id:"opinion",   field:"ai_opinion",        title:"AI 意见",            render:"list"},
+  {id:"replies",   field:"reply_suggestions", title:"建议怎么回复",       render:"replies"},
+  {id:"missing",   field:"missing_info",      title:"缺少的信息 / 待确认",render:"list"},
+  {id:"followups", field:"followups",         title:"什么时候对接 / 待跟进",render:"todos"},
+  {id:"numbers",   field:"key_numbers",       title:"关键数字 / 报价",    render:"table"},
+  /* 新板块往这里加一条：整理产物输出同名字段，面板自动渲染 */
+];
+
+/* ============ ③ 账号配置 ============ */
+const ACCOUNT_CONFIG = [
+  {id:"work", label:"工作账号", initial:"工", color:"linear-gradient(135deg,#07c160,#06a050)", demo:()=>DEMO_WORK},
+  {id:"life", label:"生活账号", initial:"生", color:"linear-gradient(135deg,#f08300,#e15b7a)", demo:()=>DEMO_LIFE},
+  /* 新账号往这里加一条即可 */
+];
+
+/* ============ ④ 筛选类型注册表 ============ */
+const FILTERS = [
+  {id:"all",    label:"全部", test:()=>true},
+  {id:"person", label:"个人", test:c=>c.type==="person"},
+  {id:"group",  label:"群聊", test:c=>c.type==="group"},
+  /* 例：加「待整理」筛选只需再加一条 {id:"pending",label:"待整理",test:c=>c.ai_status!=="done"} */
+];
+
+/* ============ ④ 消息类型：标记映射 + 渲染器注册表 ============ */
+const MSG_TYPE_MAP = {
+  text:"text", txt:"text", "1":"text",
+  image:"image", img:"image", picture:"image", "3":"image",
+  voice:"voice", audio:"voice", "34":"voice",
+  video:"video", "43":"video",
+  emoji:"emoji", sticker:"emoji", "47":"emoji",
+  file:"file", "49":"file",
+  link:"link", system:"system", sys:"system", "10000":"system",
+  /* 新类型标记往这里加映射 */
+};
+const MSG_RENDERERS = {
+  text:  m => esc(m.content),
+  image: m => m.url ? `<img src="${esc(m.url)}" style="max-width:220px;border-radius:4px;display:block">`
+                    : `<span class="media-ph">[图片]${m.content?" "+esc(m.content):""}</span>`,
+  voice: m => `<span class="media-ph">🎙 语音${m.duration?` ${esc(m.duration)}″`:""}</span>${m.content?`<br>${esc(m.content)}`:""}`,
+  video: m => `<span class="media-ph">[视频]${m.content?" "+esc(m.content):""}</span>`,
+  emoji: m => `<span class="media-ph">[表情]${m.content?" "+esc(m.content):""}</span>`,
+  file:  m => `<span class="media-ph">📎 ${esc(m.fileName||m.content||"文件")}</span>`,
+  link:  m => m.url ? `<a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.content||m.url)}</a>` : esc(m.content),
+  system:m => esc(m.content),
+  unknown:m => esc(m.content||"[未知类型消息]"),
+  /* 新消息类型往这里加一个渲染函数 */
+};
+
+/* ============ 设置存储（localStorage，失败则退回内存） ============ */
+const SETTINGS_KEY = "wxViewer.settings.v1";
+const defaultSettings = () => ({
+  features:Object.fromEntries(FEATURES.map(f=>[f.id,f.defaultOn])),
+  theme:"light", fontSize:14,
+  ai:{channel:"local", maxMsgs:300,
+      local:{baseUrl:"http://127.0.0.1:11434/v1", apiKey:"ollama", model:""},
+      cloud:{baseUrl:"https://api.openai.com/v1", apiKey:"", model:""}},
+});
+let settings = defaultSettings();
+try{
+  const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY)||"null");
+  if(saved){ const d=defaultSettings();
+    settings = {...d,...saved,features:{...d.features,...(saved.features||{})},
+      ai:{...d.ai,...(saved.ai||{}),local:{...d.ai.local,...((saved.ai||{}).local||{})},
+          cloud:{...d.ai.cloud,...((saved.ai||{}).cloud||{})}}}; }
+}catch(e){}
+function saveSettings(){ try{localStorage.setItem(SETTINGS_KEY,JSON.stringify(settings))}catch(e){} }
+const enabled = id => settings.features[id] !== false;
+
+/* ============ 状态（由账号配置生成，数据隔离） ============ */
+const ACCOUNTS = Object.fromEntries(ACCOUNT_CONFIG.map(a=>[a.id,
+  {...a,conversations:[],activeIdx:0,isDemo:true}]));
+let currentAccount = ACCOUNT_CONFIG[0].id, filter = FILTERS[0].id;
+const cur = () => ACCOUNTS[currentAccount];
+const $ = id => document.getElementById(id);
+const COLORS = ["#5b8def","#f08300","#07c160","#9b6dd6","#e15b7a","#2aa5a0","#c77d0a","#64748b"];
+const colorOf = n => COLORS[[...String(n)].reduce((a,c)=>a+c.charCodeAt(0),0)%COLORS.length];
+const esc = s => String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const asArr = v => Array.isArray(v)?v:(v?[v]:[]);
+function toast(t){const e=$("toast");e.textContent=t;e.style.display="block";setTimeout(()=>e.style.display="none",2200)}
+
+/* ============ 导入数据归一化 ============ */
+function normMsg(m){
+  if(typeof m==="string") return {sender:"",time:"",content:m,isSelf:false,msgType:"text"};
+  const sender = m.sender||m.from||m.name||m.talker||m.senderName||m.senderDisplay||"";
+  const isSelf = m.isSelf??m.is_self??m.self??m.isSend??(sender==="我"||sender==="me");
+  let time = m.time||m.date||m.timestamp||m.createTime||m.datetime||"";
+  if(typeof time==="number") time = new Date(time<1e12?time*1000:time).toLocaleString("zh-CN",{hour12:false});
+  const rawType = String(m.msgType??m.type??m.kind??m.localType??"text").toLowerCase();
+  return {sender:String(sender),time:String(time),
+    content:String(m.content??m.text??m.message??m.body??""),
+    isSelf:!!isSelf, msgType:MSG_TYPE_MAP[rawType]||"unknown",
+    url:m.url||m.src||"", fileName:m.fileName||m.filename||"", duration:m.duration||"",
+    serverId:m.serverId??m.server_id??"", localId:m.localId??m.local_id??"",
+    msgId:m.id??m.msgId??m.messageId??""};
+}
+function normConv(c,fallbackName=""){
+  const name = c.name||c.title||c.remark||c.nickName||c.chatName||fallbackName||"未命名会话";
+  const rawType = String(c.type||c.chatType||"").toLowerCase();
+  const isGroup = c.isGroup??c.is_group??(rawType.includes("group")||rawType.includes("群")||String(c.id||c.chatId||c.username||fallbackName).includes("@chatroom"));
+  const msgs = (c.messages||c.chatRecords||c.records||c.msgs||c.list||[]).map(normMsg);
+  const conv = {id:String(c.id||c.chatId||c.username||c.wxid||""),name:String(name),type:isGroup?"group":"person",unread:c.unread||0,messages:msgs};
+  for(const s of AI_SECTIONS) conv[s.field] = c[s.field] ?? (s.render==="paragraph"?"":[]);
+  conv.ai_status = c.ai_status||(AI_SECTIONS.some(s=>{const v=c[s.field];return Array.isArray(v)?v.length:!!v})?"done":"pending");
+  return conv;
+}
+const isMsgObj = o => o && typeof o==="object" && !o.messages && !o.chatRecords &&
+  ("content" in o || "createTime" in o || "senderUsername" in o || "localType" in o || "isSend" in o);
+function parseImport(data,fileName=""){
+  const base = fileName.replace(/\.json$/i,"");
+  if(Array.isArray(data) && data.length && data.every(isMsgObj))
+    return [normConv({name:base,id:base,messages:data},base)];
+  if(data && Array.isArray(data.messages)===false && Array.isArray(data.list) && data.list.every(isMsgObj))
+    return [normConv({...data,name:data.name||base,id:data.id||base},base)];
+  let arr = null;
+  if(Array.isArray(data)) arr = data;
+  else if(data && Array.isArray(data.conversations)) arr = data.conversations;
+  else if(data && Array.isArray(data.data)) arr = data.data;
+  else if(data && Array.isArray(data.chats)) arr = data.chats;
+  else if(data && (data.messages||data.chatRecords)) arr = [data];
+  if(!arr || !arr.length) throw new Error("没找到会话数组");
+  return arr.map(c=>normConv(c,arr.length===1?base:""));
+}
+/* ============ 增量导入 + IndexedDB 持久化（FEATURES: incrementalImport） ============
+   后续陆续倒记录：多文件/整个文件夹导入，同会话只追加新消息（去重），
+   已有 AI 整理板块保留不覆盖；数据存 IndexedDB（837 会话量级），按账号隔离。 */
+function hashStr(str){let h=5381;for(let i=0;i<str.length;i++)h=((h<<5)+h+str.charCodeAt(i))>>>0;return h.toString(36)}
+function msgKey(m){
+  if(m.serverId && String(m.serverId)!=="0") return "s:"+m.serverId;
+  if(m.msgId) return "i:"+m.msgId;
+  if(m.localId!=="" && m.localId!=null) return "l:"+m.localId+"|"+m.time+"|"+m.sender;
+  return "h:"+hashStr(m.time+"|"+m.sender+"|"+m.content);
+}
+const convKey = c => c.id ? "id:"+c.id : "n:"+c.type+"|"+c.name;
+const timeVal = m => { const t=Date.parse(String(m.time).replace(/-/g,"/")); return isNaN(t)?0:t };
+function mergeConversations(incoming){
+  const st={newConvs:0,updatedConvs:0,newMsgs:0,dupMsgs:0};
+  if(cur().isDemo){ cur().conversations=[]; cur().isDemo=false; }  // 真数据进来先清演示
+  const map=new Map(cur().conversations.map(c=>[convKey(c),c]));
+  for(const inc of incoming){
+    const k=convKey(inc); let exist=map.get(k);
+    if(!exist){
+      exist=inc; map.set(k,exist); cur().conversations.push(exist);
+      st.newConvs++; st.newMsgs+=inc.messages.length;
+      exist.messages.sort((a,b)=>timeVal(a)-timeVal(b));
+      continue;
+    }
+    const seen=new Set(exist.messages.map(msgKey));
+    let added=0;
+    for(const m of inc.messages){
+      const mk=msgKey(m);
+      if(seen.has(mk)){ st.dupMsgs++; continue; }
+      seen.add(mk); exist.messages.push(m); added++;
+    }
+    if(added){ exist.messages.sort((a,b)=>timeVal(a)-timeVal(b)); st.newMsgs+=added; st.updatedConvs++; }
+    // AI 板块：已有保留不覆盖；已有为空、导入里有才补上
+    for(const sec of AI_SECTIONS){
+      const curV=exist[sec.field], incV=inc[sec.field];
+      const curEmpty=Array.isArray(curV)?!curV.length:!curV;
+      const incHas=Array.isArray(incV)?incV.length:!!incV;
+      if(curEmpty&&incHas){ exist[sec.field]=incV; exist.ai_status="done"; }
+    }
+    if(inc.unread) exist.unread=Math.max(exist.unread||0,inc.unread);
+  }
+  // 会话列表按最后消息时间倒序（微信习惯），保持当前打开会话不变
+  const active=cur().conversations[cur().activeIdx];
+  cur().conversations.sort((a,b)=>timeVal(b.messages[b.messages.length-1]||{})-timeVal(a.messages[a.messages.length-1]||{}));
+  cur().activeIdx=Math.max(0,cur().conversations.indexOf(active));
+  return st;
+}
+function showReport(st,files,failed){
+  $("reportBody").innerHTML=`<table>
+    <tr><td>导入文件</td><td>${files} 个${failed?`（${failed} 个解析失败已跳过）`:""}</td></tr>
+    <tr><td>新增会话</td><td>${st.newConvs} 个</td></tr>
+    <tr><td>更新已有会话</td><td>${st.updatedConvs} 个</td></tr>
+    <tr><td>新增消息</td><td>${st.newMsgs} 条</td></tr>
+    <tr><td>跳过重复消息</td><td>${st.dupMsgs} 条</td></tr>
+    <tr><td>当前账号共</td><td>${cur().conversations.length} 个会话</td></tr></table>
+    <div class="set-note">已自动保存到本机浏览器（IndexedDB），刷新后还在；已有 AI 整理未被覆盖。</div>`;
+  $("reportMask").classList.add("show");
+}
+async function loadFiles(fileList){
+  if(!enabled("importJson")) return;
+  const files=[...fileList].filter(f=>/\.json$/i.test(f.name));
+  if(!files.length){toast("没找到 JSON 文件");return}
+  let failed=0; const incoming=[];
+  for(let i=0;i<files.length;i++){
+    if(i%50===0) toast(`正在导入 ${i+1}/${files.length}…`);
+    try{ incoming.push(...parseImport(JSON.parse(await files[i].text()),files[i].name)); }
+    catch(e){ failed++; }
+  }
+  if(!incoming.length){toast("导入失败："+failed+" 个文件都解析不了");return}
+  const st=mergeConversations(incoming);
+  renderAll(); persistCurrent();
+  showReport(st,files.length,failed);
+}
+const loadFile = f => loadFiles([f]);
+
+/* IndexedDB：按账号隔离存会话数据 */
+const IDB_NAME="wxViewerDB", IDB_STORE="accounts";
+function idbOpen(){return new Promise((res,rej)=>{
+  const r=indexedDB.open(IDB_NAME,1);
+  r.onupgradeneeded=()=>r.result.createObjectStore(IDB_STORE);
+  r.onsuccess=()=>res(r.result); r.onerror=()=>rej(r.error);
+})}
+async function idbSet(key,val){const db=await idbOpen();return new Promise((res,rej)=>{
+  const tx=db.transaction(IDB_STORE,"readwrite");tx.objectStore(IDB_STORE).put(val,key);
+  tx.oncomplete=res;tx.onerror=()=>rej(tx.error);})}
+async function idbGet(key){const db=await idbOpen();return new Promise((res,rej)=>{
+  const rq=db.transaction(IDB_STORE).objectStore(IDB_STORE).get(key);
+  rq.onsuccess=()=>res(rq.result);rq.onerror=()=>rej(rq.error);})}
+async function idbDel(key){const db=await idbOpen();return new Promise((res,rej)=>{
+  const tx=db.transaction(IDB_STORE,"readwrite");tx.objectStore(IDB_STORE).delete(key);
+  tx.oncomplete=res;tx.onerror=()=>rej(tx.error);})}
+let persistTimer=null;
+function persistCurrent(){
+  clearTimeout(persistTimer);
+  persistTimer=setTimeout(()=>{
+    const a=cur();
+    idbSet(a.id,{conversations:a.conversations,activeIdx:a.activeIdx,isDemo:a.isDemo,savedAt:Date.now()})
+      .catch(e=>toast("本地保存失败："+e.message));
+  },300);
+}
+async function restorePersisted(){
+  for(const a of Object.values(ACCOUNTS)){
+    try{
+      const saved=await idbGet(a.id);
+      if(saved&&Array.isArray(saved.conversations)){
+        a.conversations=saved.conversations; a.activeIdx=saved.activeIdx||0; a.isDemo=!!saved.isDemo;
+      }
+    }catch(e){}
+  }
+  renderAll();
+}
+function exportBackup(){
+  const a=cur();
+  const blob=new Blob([JSON.stringify({account:a.id,label:a.label,exportedAt:new Date().toISOString(),
+    conversations:a.conversations},null,1)],{type:"application/json"});
+  const url=URL.createObjectURL(blob), link=document.createElement("a");
+  link.href=url; link.download="回声备份-"+a.label+"-"+new Date().toISOString().slice(0,10)+".json";
+  link.click(); setTimeout(()=>URL.revokeObjectURL(url),2000);
+  toast("已导出"+a.label+"备份（"+a.conversations.length+" 个会话）");
+}
+async function clearCurrentData(){
+  const a=cur();
+  if(!confirm("清空「"+a.label+"」的全部会话数据？此操作只清本机浏览器里的数据，源文件不受影响。建议先导出备份。")) return;
+  a.conversations=[]; a.activeIdx=0; a.isDemo=false;
+  try{await idbDel(a.id)}catch(e){}
+  renderAll(); toast(a.label+"数据已清空");
+}
+
+/* ============ AI 板块渲染器注册表 ============ */
+const SECTION_RENDERERS = {
+  paragraph: v => v ? `<p>${esc(v)}</p>` : "",
+  list: v => { const a=asArr(v); return a.length?`<ul>${a.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`:"" },
+  replies: v => asArr(v).map((x,i)=>
+    `<div class="reply"><p>${esc(x)}</p>${enabled("copyReply")?`<button data-copy="${i}">复制这条</button>`:""}</div>`).join(""),
+  todos: v => asArr(v).map((x,i)=>{
+    const t = typeof x==="string"?x:(x.text||x.task||""); const w = typeof x==="string"?"":(x.when||x.due||"");
+    const box = enabled("followupCheck")?`<input type="checkbox" data-todo="${i}">`:"";
+    return `<label class="todo">${box}<span style="flex:1">${esc(t)}</span>${w?`<span class="when">${esc(w)}</span>`:""}</label>`;
+  }).join(""),
+  table: v => { const a=asArr(v); return a.length?
+    `<table><tr><th>项目</th><th>内容</th></tr>${a.map(r=>Array.isArray(r)
+      ?`<tr><td>${esc(r[0])}</td><td>${esc(r[1]??"")}</td></tr>`
+      :`<tr><td>${esc(r.label||r.name||"")}</td><td>${esc(r.value??"")}</td></tr>`).join("")}</table>` : "" },
+  /* 新渲染类型往这里加一个函数，AI_SECTIONS 里 render 填它的键名 */
+};
+
+/* ============ 渲染 ============ */
+function applySettings(){
+  document.body.classList.toggle("dark",settings.theme==="dark");
+  document.documentElement.style.setProperty("--msg-font",settings.fontSize+"px");
+  $("search").style.display = enabled("search")?"":"none";
+  $("filters").style.display = enabled("filters")?"":"none";
+  $("importBtn").style.display = enabled("importJson")?"":"none";
+  $("demoBtn").style.display = enabled("demoData")?"":"none";
+  $("folderBtn").style.display = (enabled("importJson")&&enabled("incrementalImport"))?"":"none";
+  $("importbar").style.display = (enabled("importJson")||enabled("demoData"))?"":"none";
+  $("inputbar").style.display = enabled("inputBar")?"":"none";
+  $("toggleAI").style.display = enabled("aiPanel")?"":"none";
+  if(!enabled("aiPanel")) $("right").classList.add("hide");
+  $("meAvatar").style.cursor = enabled("accountSwitch")?"pointer":"default";
+  $("aichat").style.display = enabled("aiChat")?"":"none";
+}
+function renderFilters(){
+  $("filters").innerHTML = FILTERS.map(f=>
+    `<button data-f="${f.id}" class="${f.id===filter?"on":""}">${esc(f.label)}</button>`).join("");
+  document.querySelectorAll("#filters button").forEach(b=>b.onclick=()=>{filter=b.dataset.f;renderFilters();renderList()});
+}
+function lastMsg(c){const m=c.messages[c.messages.length-1];return m?((c.type==="group"&&!m.isSelf&&m.sender)?m.sender+"：":"")+m.content:"（无消息）"}
+function lastTime(c){const m=c.messages[c.messages.length-1];if(!m||!m.time)return"";const p=m.time.split(" ");return p.length>1?p[0].slice(5):m.time}
+function renderList(){
+  const q = enabled("search") ? $("search").value.trim() : "";
+  const test = (FILTERS.find(f=>f.id===filter)||FILTERS[0]).test;
+  $("convlist").innerHTML = cur().conversations.map((c,i)=>{
+    if(enabled("filters")&&!test(c)) return "";
+    if(q&&!c.name.includes(q)&&!lastMsg(c).includes(q)) return "";
+    const badge = enabled("unreadBadge")&&c.unread?`<span class="badge">${c.unread>99?"99+":c.unread}</span>`:"";
+    const tags = enabled("convTags")?`<div class="tags"><span class="tag ${c.type==="group"?"group":""}">${c.type==="group"?"群聊":"个人"}</span>
+        <span class="tag ${c.ai_status==="done"?"":"pending"}">${c.ai_status==="done"?"AI已整理":"待整理"}</span></div>`:"";
+    return `<div class="conv ${i===cur().activeIdx?"active":""}" data-i="${i}">
+      <div class="ava" style="background:${colorOf(c.name)}">${esc(c.name.replace(/^示例·/,"").slice(0,1))}${badge}</div>
+      <div class="meta">
+        <div class="row1"><span class="name">${esc(c.name)}</span><span class="time">${esc(lastTime(c))}</span></div>
+        <div class="last">${esc(lastMsg(c))}</div>${tags}
+      </div></div>`;
+  }).join("") || `<div style="padding:30px;text-align:center;color:#bbb;font-size:13px">没有匹配的会话</div>`;
+  document.querySelectorAll(".conv").forEach(el=>el.onclick=()=>{cur().activeIdx=+el.dataset.i;renderAll();persistCurrent()});
+}
+function renderChat(){
+  const c = cur().conversations[cur().activeIdx];
+  if(!c){$("chatTitle").textContent="—";$("chatSub").textContent="暂无会话，导入记录后显示";
+    $("msgs").innerHTML='<div style="text-align:center;color:#bbb;padding:40px">点左上「增量导入文件 / 导入整个文件夹」把聊天记录倒进来</div>';return}
+  $("chatTitle").textContent = c.name;
+  $("chatSub").textContent = (c.type==="group"?"群聊":"个人聊天")+" · "+c.messages.length+" 条消息"+(cur().isDemo?" · 演示数据":"");
+  let html="", lastDay="";
+  for(const m of c.messages){
+    const day = (m.time||"").split(" ")[0];
+    if(enabled("timeSeparator")&&day&&day!==lastDay){html+=`<div class="timesep"><span>${esc(m.time)}</span></div>`;lastDay=day}
+    if(m.msgType==="system"){html+=`<div class="sysmsg"><span>${esc(m.content)}</span></div>`;continue}
+    const who = m.isSelf?"我":(m.sender||c.name);
+    const render = MSG_RENDERERS[m.msgType]||MSG_RENDERERS.unknown;
+    html+=`<div class="msg ${m.isSelf?"me":""}">
+      <div class="ava" style="background:${m.isSelf?"#07c160":colorOf(who)}">${esc(who.slice(0,1))}</div>
+      <div class="col">${(enabled("senderName")&&c.type==="group"&&!m.isSelf&&m.sender)?`<div class="sender">${esc(m.sender)}</div>`:""}
+      <div class="bubble">${render(m)}</div></div></div>`;
+  }
+  $("msgs").innerHTML = html || `<div style="text-align:center;color:#bbb;padding:40px">暂无消息</div>`;
+  $("msgs").scrollTop = $("msgs").scrollHeight;
+}
+function renderAI(){
+  const c = cur().conversations[cur().activeIdx];
+  if(!c){$("ai").innerHTML='<div class="pending-box">暂无会话</div>';return}
+  $("aiSub").textContent = c.name+" · "+AI_SECTIONS.map(s=>s.title.split(" /")[0]).join(" / ");
+  const sections = AI_SECTIONS
+    .filter(s=>!s.feature||enabled(s.feature))
+    .map(s=>({s,html:(SECTION_RENDERERS[s.render]||(()=> ""))(c[s.field],c)}))
+    .filter(x=>x.html);
+  if(!sections.length){
+    $("ai").innerHTML = `<div class="pending-box">⏳ 这个会话还没整理<br>夜间本地模型 / GPT 整理完成后<br>总结、建议回复和对接清单会出现在这里</div>`;
+    return;
+  }
+  $("ai").innerHTML = sections.map(({s,html})=>`<div class="sec"><h3>${esc(s.title)}</h3>${html}</div>`).join("");
+  const replies = asArr(c.reply_suggestions);
+  document.querySelectorAll("[data-copy]").forEach(b=>b.onclick=()=>{
+    const text = replies[+b.dataset.copy];
+    (navigator.clipboard?navigator.clipboard.writeText(text):Promise.reject())
+      .then(()=>toast("已复制，去微信粘贴发送")).catch(()=>toast("复制失败，请手动选中复制"));
+  });
+  document.querySelectorAll("[data-todo]").forEach(cb=>cb.onchange=()=>cb.closest(".todo").classList.toggle("done",cb.checked));
+}
+function renderAccount(){
+  const a=cur(), av=$("meAvatar");
+  av.textContent=a.initial; av.style.background=a.color;
+  av.title="当前："+a.label+(enabled("accountSwitch")?"（点击切换账号）":"");
+  $("acctlist").innerHTML=Object.values(ACCOUNTS).map(x=>`
+    <div class="acct ${x.id===currentAccount?"on":""}" data-acct="${x.id}">
+      <div class="ava" style="background:${x.color}">${x.initial}</div>
+      <div><div class="an">${x.label}</div><div class="as">${x.conversations.length} 个会话${x.isDemo?" · 演示数据":""}</div></div>
+      <span class="ck">✓</span></div>`).join("");
+  document.querySelectorAll(".acct").forEach(el=>el.onclick=e=>{
+    e.stopPropagation(); switchAccount(el.dataset.acct);
+  });
+}
+function switchAccount(id){
+  $("acctmenu").classList.remove("show");
+  if(id===currentAccount) return;
+  currentAccount=id;
+  $("search").value=""; filter=FILTERS[0].id;
+  renderFilters(); renderAll();
+  toast("已切换到"+cur().label);
+}
+function renderAll(){applySettings();renderAccount();renderList();renderChat();renderAI();renderAIChat()}
+
+/* ============ 设置面板（由 FEATURES 注册表自动生成） ============ */
+function renderSettings(){
+  const groups = [...new Set(FEATURES.map(f=>f.group))];
+  let h = `<div class="set-group">外观</div>
+    <div class="set-row"><div class="lab"><div class="n">主题</div><div class="d">浅色为微信桌面版原样</div></div>
+      <select id="setTheme"><option value="light" ${settings.theme==="light"?"selected":""}>浅色</option>
+      <option value="dark" ${settings.theme==="dark"?"selected":""}>深色</option></select></div>
+    <div class="set-row"><div class="lab"><div class="n">聊天字号</div><div class="d">当前 ${settings.fontSize}px</div></div>
+      <input type="range" id="setFont" min="12" max="18" step="1" value="${settings.fontSize}"></div>`;
+  const ai=settings.ai, ch=ai.channel;
+  h += `<div class="set-group">AI 模型（对话框用）</div>
+    <div class="set-row"><div class="lab"><div class="n">通道</div><div class="d">本地不上云；云端会把当前会话记录发给该服务</div></div>
+      <select id="aiChannel"><option value="local" ${ch==="local"?"selected":""}>本地 Ollama</option>
+      <option value="cloud" ${ch==="cloud"?"selected":""}>云端 API</option></select></div>
+    <div class="set-row"><div class="lab"><div class="n">接口地址</div><div class="d">${ch==="local"?"Ollama 的 OpenAI 兼容地址":"OpenAI 兼容地址，如 https://api.deepseek.com/v1"}</div></div></div>
+    <div class="set-row"><input type="text" id="aiBaseUrl" value="${esc(ai[ch].baseUrl)}" placeholder="https://…/v1"></div>
+    <div class="set-row"><div class="lab"><div class="n">API Key</div><div class="d">${ch==="local"?"本地 Ollama 随便填，如 ollama":"只存本机浏览器，不上传"}</div></div></div>
+    <div class="set-row"><input type="password" id="aiApiKey" value="${esc(ai[ch].apiKey)}" placeholder="sk-…"></div>
+    <div class="set-row"><div class="lab"><div class="n">模型名</div><div class="d">${ch==="local"?"如 qwen3:8b（须已 ollama pull）":"如 gpt-4o-mini / deepseek-chat"}</div></div></div>
+    <div class="set-row"><input type="text" id="aiModel" value="${esc(ai[ch].model)}" placeholder="模型名"></div>
+    <div class="set-row"><div class="lab"><div class="n">带入记录条数</div><div class="d">超长会话只带最近这么多条</div></div>
+      <input type="text" id="aiMaxMsgs" value="${ai.maxMsgs}" style="flex:none;width:70px;text-align:center"></div>
+    <button id="testAI">测试连接</button>
+    <div class="set-note">本地 Ollama 若连接失败，多半是跨域：Mac 在终端执行<br><code>launchctl setenv OLLAMA_ORIGINS "*"</code> 后重启 Ollama；Windows 在系统环境变量加 <code>OLLAMA_ORIGINS=*</code> 后重启。</div>`;
+  for(const g of groups){
+    h += `<div class="set-group">${esc(g)}</div>`;
+    for(const f of FEATURES.filter(x=>x.group===g)){
+      h += `<div class="set-row"><div class="lab"><div class="n">${esc(f.label)}</div>
+        ${f.desc?`<div class="d">${esc(f.desc)}</div>`:""}</div>
+        <label class="switch"><input type="checkbox" data-feature="${f.id}" ${enabled(f.id)?"checked":""}><i></i></label></div>`;
+    }
+  }
+  if(enabled("dataBackup")){
+    h += `<div class="set-group">数据管理（当前账号：${esc(cur().label)}）</div>
+      <div class="set-note">数据保存在本机浏览器 IndexedDB，按账号隔离，刷新不丢。换浏览器/清缓存前先导出备份。</div>
+      <button id="exportBackup" style="width:100%;margin-top:6px;padding:9px 0;border:1px solid #cdeeda;background:#f0faf3;color:#067a3d;border-radius:8px;cursor:pointer;font-size:13px">导出当前账号备份 JSON</button>
+      <button id="clearData" style="width:100%;margin-top:8px;padding:9px 0;border:1px solid #f3c2c2;background:#fff;color:#c0392b;border-radius:8px;cursor:pointer;font-size:13px">清空当前账号数据</button>`;
+  }
+  h += `<button id="resetSettings">恢复默认设置</button>`;
+  $("settingsBody").innerHTML = h;
+  $("setTheme").onchange = e=>{settings.theme=e.target.value;saveSettings();applySettings()};
+  $("setFont").oninput = e=>{settings.fontSize=+e.target.value;saveSettings();applySettings();renderSettings()};
+  document.querySelectorAll("[data-feature]").forEach(cb=>cb.onchange=()=>{
+    settings.features[cb.dataset.feature]=cb.checked; saveSettings(); renderAll();
+  });
+  $("aiChannel").onchange=e=>{settings.ai.channel=e.target.value;saveSettings();renderSettings();renderAIChat()};
+  const bindAI=(id,key)=>{const el=$(id);if(el)el.oninput=()=>{settings.ai[settings.ai.channel][key]=el.value.trim();saveSettings();renderAIChat()}};
+  bindAI("aiBaseUrl","baseUrl"); bindAI("aiApiKey","apiKey"); bindAI("aiModel","model");
+  $("aiMaxMsgs").oninput=e=>{settings.ai.maxMsgs=Math.max(10,+e.target.value||300);saveSettings()};
+  $("testAI").onclick=testAIConnection;
+  if($("exportBackup")) $("exportBackup").onclick=exportBackup;
+  if($("clearData")) $("clearData").onclick=()=>{clearCurrentData();openSettings(false)};
+  $("resetSettings").onclick = ()=>{settings=defaultSettings();saveSettings();renderSettings();renderAll();toast("已恢复默认设置")};
+}
+function openSettings(open){
+  if(open) renderSettings();
+  $("settingsPanel").classList.toggle("show",open);
+  $("settingsMask").classList.toggle("show",open);
+}
+
+/* ============ AI 对话框模块（FEATURES: aiChat） ============
+   云端 / 本地都走 OpenAI 兼容 /chat/completions，配置在设置面板。
+   提问自动带当前会话聊天记录；回答可复制、可填入 AI 面板板块。 */
+const AI_QUICK = ["总结这个对话","我该怎么回复","缺什么信息","下一步对接什么"];
+const aiChatStore = {};   // key: 账号id|会话名 -> [{role,content,err?}]，只存内存
+let aiChatBusy = false;
+const aiCfg = () => settings.ai[settings.ai.channel];
+const aiChatKey = () => currentAccount+"|"+(cur().conversations[cur().activeIdx]?.name||"");
+const aiHistory = () => aiChatStore[aiChatKey()] ??= [];
+
+function buildChatContext(c){
+  const max = settings.ai.maxMsgs||300;
+  const all = c.messages, used = all.slice(-max);
+  let text = used.map(m=>`[${m.time||""}] ${m.isSelf?"我":(m.sender||c.name)}：${m.content}`).join("\n");
+  const MAXCHARS = 60000;
+  let note = all.length>used.length ? `（记录共 ${all.length} 条，只带入最近 ${used.length} 条）` : `（共 ${all.length} 条）`;
+  if(text.length>MAXCHARS){ text = text.slice(-MAXCHARS); note += "（文本超长，已截取尾部）"; }
+  return {text, note};
+}
+function renderAIChat(){
+  const box=$("aichat"); if(!box) return;
+  box.style.display = enabled("aiChat")?"":"none";
+  const cfg=aiCfg();
+  $("aiChan").textContent = (settings.ai.channel==="local"?"本地":"云端")+" · "+(cfg.model||"未填模型名");
+  $("aiQuick").innerHTML = AI_QUICK.map(q=>`<button data-q="${esc(q)}">${esc(q)}</button>`).join("");
+  document.querySelectorAll("#aiQuick button").forEach(b=>b.onclick=()=>askAI(b.dataset.q));
+  const hist = aiHistory();
+  $("aiChatMsgs").innerHTML = hist.length ? hist.map((m,i)=>{
+    if(m.role==="user") return `<div class="aimsg user">${esc(m.content)}</div>`;
+    if(m.err) return `<div class="aimsg err">${esc(m.content)}</div>`;
+    const opts = AI_SECTIONS.map(s=>`<option value="${s.id}">填入：${esc(s.title)}</option>`).join("");
+    return `<div class="aimsg assistant">${esc(m.content)}
+      <div class="acts"><button data-aicopy="${i}">复制</button>
+      <select data-aifill-sel="${i}">${opts}</select>
+      <button class="fill" data-aifill="${i}">填入面板</button></div></div>`;
+  }).join("") : `<div style="color:#bbb;font-size:12.5px;text-align:center;padding:14px 6px;line-height:1.7">
+    模型配置在左下角设置里（本地 Ollama / 云端 API 二选一）<br>提问会自动带上当前会话的聊天记录</div>`;
+  document.querySelectorAll("[data-aicopy]").forEach(b=>b.onclick=()=>{
+    const t=aiHistory()[+b.dataset.aicopy].content;
+    (navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject())
+      .then(()=>toast("已复制")).catch(()=>toast("复制失败，请手动选中复制"));
+  });
+  document.querySelectorAll("[data-aifill]").forEach(b=>b.onclick=()=>{
+    const i=+b.dataset.aifill;
+    const sel=document.querySelector(`[data-aifill-sel="${i}"]`);
+    fillSection(sel.value, aiHistory()[i].content);
+  });
+  $("aiChatMsgs").scrollTop = $("aiChatMsgs").scrollHeight;
+  $("aiChatSend").disabled = aiChatBusy;
+  $("aiChatSend").textContent = aiChatBusy?"思考中…":"发送";
+}
+function fillSection(sectionId, text){
+  const c=cur().conversations[cur().activeIdx], s=AI_SECTIONS.find(x=>x.id===sectionId);
+  if(!c||!s) return;
+  const lines=text.split(/\n+/).map(x=>x.replace(/^[-·•*\d.、)\s]+/,"").trim()).filter(Boolean);
+  if(s.render==="paragraph") c[s.field]=text.trim();
+  else if(s.render==="list") c[s.field]=lines;
+  else if(s.render==="replies") c[s.field]=text.split(/\n{2,}/).map(x=>x.trim()).filter(Boolean);
+  else if(s.render==="todos") c[s.field]=lines.map(t=>({text:t,when:""}));
+  else if(s.render==="table") c[s.field]=lines.map(t=>{const p=t.split(/[|：:]/);return [p[0].trim(),p.slice(1).join("：").trim()]});
+  c.ai_status="done";
+  renderAI(); renderList(); persistCurrent(); toast("已填入「"+s.title+"」");
+}
+async function callModel(messages){
+  const cfg=aiCfg(), base=(cfg.baseUrl||"").replace(/\/+$/,"");
+  const headers={"Content-Type":"application/json"};
+  if(cfg.apiKey) headers["Authorization"]="Bearer "+cfg.apiKey;
+  const r=await fetch(base+"/chat/completions",{method:"POST",headers,
+    body:JSON.stringify({model:cfg.model,messages,stream:false})});
+  if(!r.ok) throw new Error("接口返回 "+r.status+"："+(await r.text()).slice(0,200));
+  const j=await r.json();
+  const out=j.choices?.[0]?.message?.content;
+  if(!out) throw new Error("接口没返回内容："+JSON.stringify(j).slice(0,200));
+  return out;
+}
+async function testAIConnection(){
+  const cfg=aiCfg();
+  if(!cfg.model){toast("先填模型名");return}
+  toast("正在测试连接…");
+  try{ await callModel([{role:"user",content:"只回复两个字：正常"}]); toast("连接正常，模型可用"); }
+  catch(e){ toast("连接失败："+e.message.slice(0,120)); }
+}
+async function askAI(question){
+  const q=(question||"").trim(); if(!q||aiChatBusy) return;
+  const c=cur().conversations[cur().activeIdx]; if(!c) return;
+  const cfg=aiCfg(), hist=aiHistory();
+  hist.push({role:"user",content:q}); renderAIChat();
+  if(!cfg.model||!cfg.baseUrl){
+    hist.push({role:"assistant",err:true,content:"还没配置模型：点左下角设置，在「AI 模型」里选本地 Ollama 或云端 API，填接口地址和模型名。"});
+    renderAIChat(); openSettings(true); return;
+  }
+  aiChatBusy=true; renderAIChat();
+  const {text,note}=buildChatContext(c);
+  const prior=hist.filter(m=>!m.err).slice(0,-1).map(m=>({role:m.role,content:m.content}));
+  try{
+    const out=await callModel([
+      {role:"system",content:`你是我微信聊天记录的整理助手。下面是会话「${c.name}」（${c.type==="group"?"群聊":"个人聊天"}）的聊天记录${note}，请基于记录本身回答，不要编造记录里没有的信息；提建议时具体可执行。\n\n${text}`},
+      ...prior, {role:"user",content:q}]);
+    hist.push({role:"assistant",content:out});
+  }catch(e){
+    let msg="请求失败："+e.message;
+    if(settings.ai.channel==="local")
+      msg+="\n\n本地 Ollama 常见原因：① Ollama 没启动；② 模型名不对/没 pull；③ 跨域被拦——Mac 终端执行 launchctl setenv OLLAMA_ORIGINS \"*\" 后重启 Ollama，Windows 加环境变量 OLLAMA_ORIGINS=* 后重启。";
+    hist.push({role:"assistant",err:true,content:msg});
+  }
+  aiChatBusy=false; renderAIChat();
+}
+
+/* ============ 事件 ============ */
+$("search").oninput = renderList;
+$("toggleAI").onclick = ()=>{const r=$("right");r.classList.toggle("hide");$("toggleAI").classList.toggle("on",!r.classList.contains("hide"))};
+$("importBtn").onclick = ()=>$("fileInput").click();
+$("fileInput").onchange = e=>{if(e.target.files.length)loadFiles(e.target.files);e.target.value=""};
+$("folderBtn").onclick = ()=>$("folderInput").click();
+$("folderInput").onchange = e=>{if(e.target.files.length)loadFiles(e.target.files);e.target.value=""};
+$("reportClose").onclick = ()=>$("reportMask").classList.remove("show");
+$("reportMask").onclick = e=>{if(e.target===e.currentTarget)e.currentTarget.classList.remove("show")};
+$("demoBtn").onclick = ()=>{cur().conversations=cur().demo().map(normConv);cur().isDemo=true;cur().activeIdx=0;renderAll();persistCurrent();toast(cur().label+"已恢复演示数据")};
+$("meAvatar").onclick = e=>{e.stopPropagation();if(!enabled("accountSwitch"))return;renderAccount();$("acctmenu").classList.toggle("show")};
+$("settingsBtn").onclick = ()=>openSettings(true);
+$("settingsClose").onclick = ()=>openSettings(false);
+$("settingsMask").onclick = ()=>openSettings(false);
+document.addEventListener("click",e=>{if(!e.target.closest(".mewrap"))$("acctmenu").classList.remove("show")});
+document.addEventListener("keydown",e=>{if(e.key==="Escape"){$("acctmenu").classList.remove("show");openSettings(false)}});
+$("aiChatSend").onclick = ()=>{const v=$("aiChatInput").value;$("aiChatInput").value="";askAI(v)};
+$("aiChatInput").onkeydown = e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();$("aiChatSend").click()}};
+$("aiChatClear").onclick = ()=>{aiChatStore[aiChatKey()]=[];renderAIChat()};
+$("sendBtn").onclick = ()=>toast("只读查看器，不能发送；复制右侧建议回复到微信发送");
+$("plusbtn").onclick = ()=>toast("演示界面：导入记录请用下方「导入 JSON」");
+let dragN=0;
+addEventListener("dragenter",e=>{e.preventDefault();if(!enabled("importJson"))return;dragN++;$("dropmask").style.display="flex"});
+addEventListener("dragleave",()=>{if(--dragN<=0)$("dropmask").style.display="none"});
+addEventListener("dragover",e=>e.preventDefault());
+addEventListener("drop",e=>{e.preventDefault();dragN=0;$("dropmask").style.display="none";
+  if(e.dataTransfer.files.length)loadFiles(e.dataTransfer.files)});
+
+/* 启动：演示数据 */
+Object.values(ACCOUNTS).forEach(a=>a.conversations=a.demo().map(normConv));
+renderFilters();
+renderAll();
+restorePersisted();  // IndexedDB 里有已保存数据则覆盖演示数据
+</script>
+</body>
+</html>

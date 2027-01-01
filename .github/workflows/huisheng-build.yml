@@ -1,0 +1,29 @@
+name: huisheng-build
+on:
+  push:
+    branches: [huisheng-mac-20270101]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build arm64 native shell
+        run: |
+          set -e
+          APP="回声.app"
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+          swiftc -O -target arm64-apple-macos11.0 huisheng/main.swift -o "$APP/Contents/MacOS/回声"
+          cp huisheng/Info.plist "$APP/Contents/Info.plist"
+          cp huisheng/index.html "$APP/Contents/Resources/index.html"
+          cp huisheng/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+          file "$APP/Contents/MacOS/回声"
+          codesign --force --deep --sign - "$APP"
+          codesign --verify --verbose "$APP" || true
+          ditto -c -k --keepParent "$APP" huisheng-mac.zip
+          ls -lh huisheng-mac.zip
+          du -sh "$APP"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: huisheng-mac
+          path: huisheng-mac.zip
